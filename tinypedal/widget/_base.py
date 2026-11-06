@@ -187,30 +187,41 @@ class Base(QWidget):
             return
         if self._blanked != hidden:
             self._blanked = hidden
+            layout = self.layout()
             if hidden:
-                # Keep window size, hide contents (styled backgrounds draw outside paint events)
-                self._blank_state = (self.minimumSize(), self.maximumSize(), [
-                    child for child in self.children()
-                    if isinstance(child, QWidget) and not child.isHidden()
-                ])
+                # Keep window size, hide contents (styled backgrounds draw outside paint events).
+                # A fixed size layout would shrink the window to its hidden children,
+                # and capture tools keep the last frame on resize, so free it while blanked.
+                self._blank_state = (
+                    self.minimumSize(),
+                    self.maximumSize(),
+                    layout.sizeConstraint() if layout is not None else None,
+                    [child for child in self.children()
+                     if isinstance(child, QWidget) and not child.isHidden()],
+                )
+                if layout is not None:
+                    layout.setSizeConstraint(QLayout.SetNoConstraint)
                 self.setFixedSize(self.size())
-                for child in self._blank_state[2]:
+                for child in self._blank_state[3]:
                     child.hide()
                 self.installEventFilter(self)
             else:
                 self.removeEventFilter(self)
-                min_size, max_size, children = self._blank_state
+                min_size, max_size, constraint, children = self._blank_state
                 for child in children:
                     child.show()
                 self.setMinimumSize(min_size)
                 self.setMaximumSize(max_size)
+                if layout is not None and constraint is not None:
+                    layout.setSizeConstraint(constraint)
                 self._blank_state = None
         self.setHidden(False)
         self.update()
 
     def eventFilter(self, watched, event):
         """Fork: skip own painting while blanked, translucent backing store stays clear"""
-        if self._blanked and event.type() == QEvent.Paint:
+        # getattr: stop() clears widget state while the filter may still be installed
+        if getattr(self, "_blanked", False) and event.type() == QEvent.Paint:
             return True
         return super().eventFilter(watched, event)
 

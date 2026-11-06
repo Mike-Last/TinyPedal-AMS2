@@ -1,6 +1,7 @@
 """Fork: auto hide blanks widgets instead of hiding windows (for OpenKneeboard / VR capture)"""
 
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -8,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide2.QtGui import QColor, QPainter
-from PySide2.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+from PySide2.QtWidgets import QApplication, QLabel, QWidget
 
 import tinypedal
 from tinypedal.state import ApplicationSignal, OverlaySignal, RealtimeState
@@ -52,10 +53,12 @@ def widget(monkeypatch, combined_mode):
     class Widget(_base.Base):
         def __init__(self):
             super().__init__(cfg, "test")
-            layout = QVBoxLayout()
+            # Same layout as real widgets (fixed size, so the layout sets the window size)
+            layout = _base.Overlay.set_grid_layout()
             label = QLabel("TEST")
             label.setStyleSheet("background: red; color: white")
-            layout.addWidget(label)
+            label.setFixedSize(100, 60)
+            layout.addWidget(label, 0, 0)
             self.setLayout(layout)
             self.resize(100, 60)
 
@@ -69,7 +72,8 @@ def widget(monkeypatch, combined_mode):
     test_widget.start()
     app.processEvents()
     yield test_widget, signal, cfg, app
-    test_widget.stop()
+    if test_widget.__dict__:  # not already stopped by the test
+        test_widget.stop()
 
 
 def drawn_pixels(widget):
@@ -141,3 +145,18 @@ def test_combined_mode_widget_hidden(widget):
     test_widget.set_widget_hidden(False)
     app.processEvents()
     assert test_widget.isVisible()
+
+
+def test_stop_while_blanked(widget):
+    """Closing a blanked widget must not fail in its paint filter"""
+    test_widget, signal, _, app = widget
+    signal.hidden.emit(True)
+    app.processEvents()
+    errors = []
+    sys.excepthook, old_hook = (lambda *exc: errors.append(exc)), sys.excepthook
+    try:
+        test_widget.stop()
+        app.processEvents()
+    finally:
+        sys.excepthook = old_hook
+    assert not errors
