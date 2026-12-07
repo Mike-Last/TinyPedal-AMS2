@@ -73,22 +73,23 @@ class MapCoords:
     """Map coords data
 
     Attributes:
-        coords: x,y coordinates list.
-        dists: distance,elevation list.
+        coords: (x, y) coordinates list.
+        dists: (distance, elevation) list.
+        corners: (corner distance, align left) list, optional.
         sectors: sector node index reference list.
     """
 
     coords: tuple[tuple[float, float], ...] = ()
     dists: tuple[tuple[float, float], ...] = ()
+    corners: tuple[tuple[int, int], ...] = ()
     sectors: tuple[int, ...] = ()
 
     def is_valid(self) -> bool:
         """Is valid data"""
         return (
-            len(self.coords) >= 10
-            and len(self.dists) >= 10
+            len(self.coords) == len(self.dists) >= 10
             and len(self.sectors) == 2
-            and self.sectors[0] < self.sectors[1]
+            and 0 < self.sectors[0] < self.sectors[1] < len(self.coords) - 2
         )
 
     def clear(self):
@@ -233,7 +234,7 @@ class DeltaLapTimeHistory:
     laps: int = 0
     best: float = 0.0
     last: float = 0.0
-    average: float = 0.0
+    average: float = DATA.MAX_SECONDS
 
     def update(self, laptime_last: float, lap_number: int, best_valid: float):
         """Update delta lap time history"""
@@ -393,15 +394,14 @@ class SpeedTrap:
 
         # Center distance to speed trap position
         distance_into = circular_position_relative(track_length, speedtrap_distance, distance_into)
-
-        if self._record_next:
-            # Distance before speed trap
-            if 0 > distance_into:
-                self._distance_before = distance_into
-                self._speed_before = speed
-            else:
-                # Distance after speed trap
-                if distance_into - self._distance_before < 200:
+        if -200 < distance_into < 200:
+            if self._record_next:
+                # Distance before speed trap
+                if 0 > distance_into:
+                    self._distance_before = distance_into
+                    self._speed_before = speed
+                else:
+                    # Distance after speed trap
                     self.speed = linear_interp(
                         0,
                         self._distance_before,
@@ -409,10 +409,10 @@ class SpeedTrap:
                         distance_into,
                         speed,
                     )
-                # Turn off record until distance circles back
-                self._record_next = False
-        elif 0 > distance_into:
-            self._record_next = True
+                    # Turn off record until distance circles back
+                    self._record_next = False
+            elif 0 > distance_into:
+                self._record_next = True
 
 
 @slotclass
@@ -436,7 +436,7 @@ class PitTimer:
     pitting: bool = False
     laps: int = 0
 
-    def update(self, in_pit: int, elapsed_time: float, laps_done: int, speed: float):
+    def update(self, in_pit: int, elapsed_time: float, laps_done: int, is_stopped: bool):
         """Calculate pit time
 
         Pit state: 0 = not in pit, 1 = in pit, 2 = in garage.
@@ -466,7 +466,7 @@ class PitTimer:
                 # Total elapsed time in pit
                 self.elapsed += elapsed_time - self._pitin_time
                 # Total stopped time in pit
-                if speed < 0.1:
+                if is_stopped:
                     self.stopped += elapsed_time - self._pitstop_time
             # Reset delta
             self._pitin_time = elapsed_time
@@ -483,9 +483,11 @@ class PitTimer:
 
 
 @slotclass
-class VehicleDataSet:
-    """Vehicle data set"""
+class VehicleData:
+    """Vehicle data"""
 
+    index: int = -1
+    classOrder: int = 0
     isPlayer: bool = False
     elapsedTime: float = 0.0
     speed: float = 0.0
@@ -501,23 +503,27 @@ class VehicleDataSet:
     classAheadIndex: int = -1
     classBehindIndex: int = -1
     classLeaderIndex: int = -1
-    classBestLapTime: float = DATA.MAX_SECONDS
     bestLapTime: float = DATA.MAX_SECONDS
     lastLapTime: float = DATA.MAX_SECONDS
+    estimatedLapTime: float = DATA.MAX_SECONDS
+    estimatedTimeIntoLap: float = 0.0
+    distanceIntoLap: float = 0.0
     currentLapProgress: float = 0.0
     totalLapProgress: float = 0.0
     totalLapCompleted: int = 0
+    relativeGapAhead: float = -DATA.MAX_SECONDS
+    relativeGapBehind: float = DATA.MAX_SECONDS
     gapBehindNext: float = 0.0
     gapBehindNextInClass: float = 0.0
     gapBehindLeader: float = 0.0
     gapBehindLeaderInClass: float = 0.0
     isLapped: float = 0.0
     isYellow: bool = False
-    isValidLap: bool = False
-    isFinished: bool = False
-    inPit: int = 0
+    finishState: int = 0
+    inPit: int = -1
     isClassFastestLastLap: bool = False
     numPitStops: int = 0
+    penaltyType: int = 0
     pitRequested: bool = False
     tireCompoundName: tuple[str, ...] = ("", "", "", "")
     relativeOrientationRadians: float = 0.0
@@ -538,6 +544,21 @@ class VehicleDataSet:
     fuelHistory: DeltaFuelHistory = df_wrap(DeltaFuelHistory)
     energyHistory: DeltaFuelHistory = df_wrap(DeltaFuelHistory)
     lapTimeHistory: DeltaLapTimeHistory = df_wrap(DeltaLapTimeHistory)
+    relativeDeltaAhead: DeltaTimeInterval = df_wrap(DeltaTimeInterval)
+    relativeDeltaBehind: DeltaTimeInterval = df_wrap(DeltaTimeInterval)
+
+
+@slotclass
+class CheckpointInfo:
+    """Checkpoint output data
+
+    Attributes:
+        positions: sorted checkpoint positions (meters) of current track.
+        names: checkpoint names (same order as positions), empty if not set.
+    """
+
+    positions: tuple[float, ...] = ()
+    names: tuple[str, ...] = ()
 
 
 @slotclass
@@ -545,6 +566,9 @@ class DeltaInfo:
     """Delta output data"""
 
     deltaBestData: tuple[tuple[float, ...], ...] = DATA.DELTA_DEFAULT
+    deltaSessionData: tuple[tuple[float, ...], ...] = DATA.DELTA_DEFAULT
+    deltaStintData: tuple[tuple[float, ...], ...] = DATA.DELTA_DEFAULT
+    deltaLastData: tuple[tuple[float, ...], ...] = DATA.DELTA_DEFAULT
     deltaBest: float = 0.0
     deltaLast: float = 0.0
     deltaSession: float = 0.0
@@ -650,6 +674,7 @@ class MappingInfo:
     coordinates: tuple[tuple[float, float], ...] = ()
     elevations: tuple[tuple[float, float], ...] = ()
     sectors: tuple[int, ...] = ()
+    corners: tuple[int, ...] = ()
     lastModified: float = 0.0
     # Track info
     speedTrapPosition: float = 0.0
@@ -696,18 +721,6 @@ class NotesInfo:
 
 
 @slotclass
-class RelativeInfo:
-    """Relative output data"""
-
-    relativeAhead: list[tuple[float, int]] = df_list(DATA.RELATIVE_NA)
-    relativeBehind: list[tuple[float, int]] = df_list(DATA.RELATIVE_NA)
-    standings: list[int] = df_list(-1)
-    drawOrder: list[int] = df_list(0)
-    relativeDeltaAhead: tuple[DeltaTimeInterval, ...] = df_tuple(DeltaTimeInterval, DATA.MAX_VEHICLES)
-    relativeDeltaBehind: tuple[DeltaTimeInterval, ...] = df_tuple(DeltaTimeInterval, DATA.MAX_VEHICLES)
-
-
-@slotclass
 class SectorData:
     """Sector data set"""
 
@@ -743,18 +756,28 @@ class StatsInfo:
 class VehiclesInfo:
     """Vehicles output data"""
 
-    dataSet: tuple[VehicleDataSet, ...] = df_tuple(VehicleDataSet, DATA.MAX_VEHICLES)
+    # Data set update state
+    updateDrawOrder: bool = True
+    updateClassField: bool = True
+    updateClassOrder: bool = True
+    updateClassStats: bool = True
+    updateQualifyOrder: bool = True
+    updateAheadIndex: bool = True
+    updateStandingsIndex: bool = True
+    # Data set
+    dataSet: tuple[VehicleData, ...] = df_tuple(VehicleData, DATA.MAX_VEHICLES)
+    activeDataSet: tuple[VehicleData, ...] = ()
+    drawOrder: tuple[VehicleData, ...] = ()
     dataSetVersion: int = -1
     # Leader reference
     leaderIndex: int = 0
-    leaderData: VehicleDataSet = df_wrap(VehicleDataSet)
+    leaderData: VehicleData = df_wrap(VehicleData)
     # Player reference
     playerIndex: int = -1
-    playerData: VehicleDataSet = df_wrap(VehicleDataSet)
+    playerData: VehicleData = df_wrap(VehicleData)
     # Counter
     totalOutPits: int = 0
     totalInPits: int = 0
-    totalInGarage: int = 0
     totalStoppedPits: int = 0
     totalPitRequests: int = 0
     totalCompletedLaps: int = 0
@@ -769,6 +792,27 @@ class VehiclesInfo:
     finishTimeOffset: float = 0.0
     finishAsLap: bool = True
     finishLapOffset: float = 0.0
+
+    def update_index(self):
+        """Update player index"""
+        for index, data in enumerate(self.dataSet):
+            data.index = index
+
+    def update_dataset(self):
+        """Update all data set"""
+        self.updateDrawOrder = True
+        self.updateClassField = True
+        self.updateClassOrder = True
+        self.updateClassStats = True
+        self.updateQualifyOrder = True
+        self.updateAheadIndex = True
+        self.updateStandingsIndex = True
+
+    def reset_finish_offset(self):
+        """Reset finish offset"""
+        self.finishTimeOffset = 0.0
+        self.finishAsLap = True
+        self.finishLapOffset = 0.0
 
 
 @slotclass
@@ -839,6 +883,7 @@ class WheelsInfo:
 class ModuleInfo:
     """Modules output data"""
 
+    checkpoint: CheckpointInfo = df_wrap(CheckpointInfo)
     delta: DeltaInfo = df_wrap(DeltaInfo)
     energy: FuelInfo = df_wrap(FuelInfo)
     force: ForceInfo = df_wrap(ForceInfo)
@@ -846,7 +891,6 @@ class ModuleInfo:
     history: HistoryInfo = df_wrap(HistoryInfo)
     hybrid: HybridInfo = df_wrap(HybridInfo)
     mapping: MappingInfo = df_wrap(MappingInfo)
-    relative: RelativeInfo = df_wrap(RelativeInfo)
     sectors: SectorsInfo = df_wrap(SectorsInfo)
     stats: StatsInfo = df_wrap(StatsInfo)
     pacenotes: NotesInfo = df_wrap(NotesInfo)

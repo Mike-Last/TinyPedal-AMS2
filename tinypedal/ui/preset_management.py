@@ -42,6 +42,7 @@ from PySide2.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QVBoxLayout,
+    QWidget,
 )
 
 from .. import app_signal, cfg
@@ -53,12 +54,50 @@ from ..setting.validator import PresetValidator
 from ..userfile.json_setting import (
     load_setting_json_file,
     save_and_verify_json_file,
-    verify_json_file,
+    verify_json_version,
 )
 from ..validator import is_allowed_filename
 from ._common import QVAL_FILENAME, BaseDialog, BaseEditor, CompactButton, UIScaler
 
 logger = logging.getLogger(__name__)
+
+
+class PresetTagItem(QWidget):
+    """Preset tag item"""
+
+    def __init__(self, parent=None, align_right: bool = True):
+        super().__init__(parent)
+        layout_item = QHBoxLayout(self)
+        layout_item.setContentsMargins(0, 0, 0, 0)
+        layout_item.setSpacing(0)
+        layout_item.addStretch(1)
+        if not align_right:
+            layout_item.setDirection(QHBoxLayout.RightToLeft)
+
+    def add_version(self, version: str):
+        """Add version tag"""
+        layout_item = self.layout()
+        label_tag = QLabel(version)
+        label_tag.setStyleSheet("background: #555;")
+        layout_item.addWidget(label_tag)
+
+    def add_class_name(self, preset_name: str):
+        """Add class name tag"""
+        layout_item = self.layout()
+        for class_name, class_data in cfg.user.classes.items():
+            if preset_name == class_data["preset"]:
+                label_class_name = QLabel(class_name)
+                label_class_name.setStyleSheet(f"background: {class_data['color']};")
+                layout_item.addWidget(label_class_name)
+
+    def add_file_lock(self, preset_name: str):
+        """Add file lock tag"""
+        layout_item = self.layout()
+        preset_filename = f"{preset_name}{FILE.EXT_JSON}"
+        if preset_filename in cfg.user.filelock:
+            label_locked = QLabel(f"{cfg.user.filelock[preset_filename]['version']}")
+            label_locked.setStyleSheet("background: #777;")
+            layout_item.addWidget(label_locked)
 
 
 class CreatePreset(BaseDialog):
@@ -162,6 +201,7 @@ class RestoreBackup(BaseEditor):
         # Backup list
         self.listbox_backup = QListWidget(self)
         self.listbox_backup.setAlternatingRowColors(True)
+        self.listbox_backup.setSelectionMode(QListWidget.ExtendedSelection)
 
         # Button
         button_restore = CompactButton("Restore")
@@ -204,45 +244,54 @@ class RestoreBackup(BaseEditor):
                 continue
             item = QListWidgetItem()
             item.setText(backup_name)
-            item.is_valid = verify_json_file(None, backup_name, cfg.path.settings)
+            self.listbox_backup.addItem(item)
+            version = verify_json_version(backup_name, cfg.path.settings)
+            item.is_valid = version is not None
             item.is_style = not is_allowed_filename(basename)
             if not item.is_valid:
                 item.setForeground(invalid_color)
             elif item.is_style:
                 item.setForeground(style_color)
-            self.listbox_backup.addItem(item)
-
-    def is_selected(self) -> bool:
-        """Is file selected"""
-        if not self.listbox_backup.selectedIndexes():
-            msg_text = "No backup file selected."
-            QMessageBox.warning(self, "Error", msg_text)
-            return False
-        return True
+            if version:  # add preset tag
+                label_item = PresetTagItem()
+                label_item.add_version(version)
+                self.listbox_backup.setItemWidget(item, label_item)
 
     def delete(self):
         """Delete backup file"""
-        if not self.is_selected():
+        selected_items =self.listbox_backup.selectedItems()
+        if not selected_items:
+            msg_text = "No backup file selected."
+            QMessageBox.warning(self, "Error", msg_text)
             return
 
-        selected_item = self.listbox_backup.currentItem()
-        selected_filename = selected_item.text()
         msg_text = (
-            f"Delete <b>{selected_filename}</b> preset permanently?<br><br>"
+            "Delete selected preset permanently?<br><br>"
             "This cannot be undone!"
         )
         if self.confirm_operation(title="Delete Preset", message=msg_text):
-            full_path = f"{cfg.path.settings}{selected_filename}"
-            if os.path.exists(full_path):
-                os.remove(full_path)
-                self.refresh()
+            filepath = cfg.path.settings
+            selected_filenames = tuple(item.text() for item in selected_items)
+            for filename in selected_filenames:
+                full_path = f"{filepath}{filename}"
+                if os.path.exists(full_path):
+                    os.remove(full_path)
+            self.refresh()
 
     def restore(self):
         """Restore backup file"""
-        if not self.is_selected():
+        selected_items =self.listbox_backup.selectedItems()
+        if not selected_items:
+            msg_text = "No backup file selected."
+            QMessageBox.warning(self, "Error", msg_text)
             return
 
-        selected_item = self.listbox_backup.currentItem()
+        if len(selected_items) != 1:
+            msg_text = "You can only restore one backup file at a time."
+            QMessageBox.warning(self, "Error", msg_text)
+            return
+
+        selected_item = selected_items[0]
         if not selected_item.is_valid:
             msg_text = "Selected backup file is invalid and cannot be restored."
             QMessageBox.warning(self, "Error", msg_text)

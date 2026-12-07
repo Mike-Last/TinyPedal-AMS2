@@ -20,10 +20,13 @@
 Relative Widget
 """
 
+from __future__ import annotations
+
 from .. import api, minfo, units
 from .. import calculation as calc
 from ..constant import DATA
 from ..formatter import random_color_class, shorten_driver_name
+from ..module_info import VehicleData
 from ..userfile.custom_image import load_brand_logo_image
 from ..userfile.heatmap import select_compound_color, select_compound_symbol
 from ..validator import is_transparent_color
@@ -216,8 +219,8 @@ class Realtime(Overlay):
                 ),
             )
             self.nearest_time_gap = (
-                -max(self.wcfg["nearest_time_gap_threshold_behind"], 0),
-                max(self.wcfg["nearest_time_gap_threshold_front"], 0),
+                -max(self.wcfg["nearest_time_gap_threshold_front"], 0),
+                max(self.wcfg["nearest_time_gap_threshold_behind"], 0),
             )
             self.bars_gap = self.set_rawtext(
                 padding=bar_padx,
@@ -371,11 +374,14 @@ class Realtime(Overlay):
         # Vehicle in pit
         if self.wcfg["show_pit_status"]:
             self.pit_status_text = (
-                self.wcfg["none_status_text"],
-                self.wcfg["pit_status_text"],
-                self.wcfg["garage_status_text"],
-                self.wcfg["yellow_flag_status_text"],
-                self.wcfg["finish_status_text"],
+                self.wcfg["none_status_text"],  # 0
+                self.wcfg["pit_status_text"],  # 1
+                self.wcfg["garage_status_text"],  # 2
+                self.wcfg["yellow_flag_status_text"],  # 3
+                self.wcfg["finish_status_text"],  # 4
+                self.wcfg["drive_through_status_text"],  # 5
+                self.wcfg["stop_go_status_text"],  # 6
+                self.wcfg["disqualify_status_text"],  # 7
             )
             self.bar_style_pit = (
                 (
@@ -398,6 +404,18 @@ class Realtime(Overlay):
                     self.wcfg["font_color_finish"],
                     self.wcfg["background_color_finish"],
                 ),
+                (
+                    self.wcfg["font_color_drive_through"],
+                    self.wcfg["background_color_drive_through"],
+                ),
+                (
+                    self.wcfg["font_color_stop_go"],
+                    self.wcfg["background_color_stop_go"],
+                ),
+                (
+                    self.wcfg["font_color_disqualify"],
+                    self.wcfg["background_color_disqualify"],
+                ),
             )
             self.bars_pit = self.set_rawtext(
                 padding=bar_padx,
@@ -406,6 +424,7 @@ class Realtime(Overlay):
                 offset_y=font_m.voffset,
                 fg_color=self.bar_style_pit[0][0],
                 bg_color=self.bar_style_pit[0][1],
+                alignment=self.wcfg["pit_status_text_alignment"],
                 count=self.veh_range,
             )
             self.set_grid_layout_table_column(
@@ -749,12 +768,18 @@ class Realtime(Overlay):
                 transparent_columns=transparent_columns,
             )
 
+        # Last data
+        self.last_veh_total = -1
+        self.dataset_ahead = []
+        self.dataset_behind = []
+
     def timerEvent(self, event):
         """Update when vehicle on track"""
         _option = self.wcfg  # reduce lookup in loop
 
+        veh_dataset = minfo.vehicles.dataSet
         relative_list = self.relative_list(minfo.vehicles.playerIndex)
-        plr_veh_info = minfo.vehicles.playerData
+        plr_data = minfo.vehicles.playerData
         in_race = api.read.session.in_race()
 
         # Relative update
@@ -770,103 +795,117 @@ class Realtime(Overlay):
                 state = 0
 
             # Get vehicle dataset
-            veh_info = minfo.vehicles.dataSet[rel_idx]
+            data = veh_dataset[rel_idx]
             # Highlighted player
-            hi_player = _option["show_player_highlighted"] and veh_info.isPlayer
+            hi_player = _option["show_player_highlighted"] and data.isPlayer
             # Check whether is lapped
-            is_lapped = veh_info.isLapped
+            is_lapped = data.isLapped
             # Driver position
             if _option["show_position"]:
-                self.update_pos(self.bars_pos[idx], veh_info.positionOverall, is_lapped, hi_player, state)
+                self.update_pos(self.bars_pos[idx], data.positionOverall, is_lapped, hi_player, state)
             # Driver position change
             if _option["show_position_change"]:
                 if _option["show_position_change_in_class"]:
-                    pos_diff = veh_info.qualifyInClass - veh_info.positionInClass
+                    pos_diff = data.qualifyInClass - data.positionInClass
                 else:
-                    pos_diff = veh_info.qualifyOverall - veh_info.positionOverall
+                    pos_diff = data.qualifyOverall - data.positionOverall
                 self.update_pgl(self.bars_pgl[idx], pos_diff, hi_player, state)
             # Driver name
             if _option["show_driver_name"]:
-                self.update_drv(self.bars_drv[idx], veh_info.driverName, is_lapped, hi_player, state)
+                self.update_drv(self.bars_drv[idx], data.driverName, is_lapped, hi_player, state)
             # Vehicle name
             if _option["show_vehicle_name"]:
                 if _option["show_vehicle_brand_as_name"]:
-                    vehicle_name = veh_info.brandName
+                    vehicle_name = data.brandName
                 else:
-                    vehicle_name = veh_info.vehicleName
+                    vehicle_name = data.vehicleName
                 self.update_veh(self.bars_veh[idx], vehicle_name, is_lapped, hi_player, state)
             # Brand logo
             if _option["show_brand_logo"]:
-                self.update_brd(self.bars_brd[idx], veh_info.brandName, hi_player, state)
+                self.update_brd(self.bars_brd[idx], data.brandName, hi_player, state)
             # Time gap
             if _option["show_time_gap"]:
                 self.update_gap(self.bars_gap[idx], rel_time_gap, hi_player, state)
             # Vehicle laptime
             if _option["show_laptime"]:
-                if _option["show_pitstop_duration_while_requested_pitstop"] and plr_veh_info.pitRequested:
-                    laptime = self.set_pittime(veh_info.inPit, veh_info.pitTimer.elapsed)
-                    is_class_best = False
-                elif veh_info.pitTimer.pitting:
-                    laptime = self.set_pittime(veh_info.inPit, veh_info.pitTimer.elapsed)
+                if (
+                    _option["show_pitstop_duration_while_requested_pitstop"]
+                    and plr_data.pitRequested
+                    or data.pitTimer.pitting
+                ):
+                    laptime = self.set_pittime(data.inPit, data.pitTimer.elapsed)
                     is_class_best = False
                 else:
-                    laptime = self.set_laptime(veh_info.lastLapTime, veh_info.isValidLap)
-                    is_class_best = veh_info.isClassFastestLastLap
+                    laptime = self.set_laptime(data.lastLapTime)
+                    is_class_best = data.isClassFastestLastLap
                 self.update_lpt(self.bars_lpt[idx], laptime, is_class_best, hi_player, state)
             # Vehicle best laptime
             if _option["show_best_laptime"]:
                 if in_race and _option["show_best_laptime_from_recent_laps_in_race"]:
-                    laptime = veh_info.lapTimeHistory.best
+                    laptime = data.lapTimeHistory.best
                 else:
-                    laptime = veh_info.bestLapTime
+                    laptime = data.bestLapTime
                 self.update_blp(self.bars_blp[idx], laptime, hi_player, state)
             # Vehicle average laptime
             if _option["show_average_laptime"]:
-                self.update_alp(self.bars_alp[idx], veh_info.lapTimeHistory.average, hi_player, state)
+                self.update_alp(self.bars_alp[idx], data.lapTimeHistory.average, hi_player, state)
             # Position in class
             if _option["show_position_in_class"]:
-                self.update_pic(self.bars_pic[idx], veh_info.positionInClass, veh_info.vehicleClass, hi_player, state)
+                self.update_pic(self.bars_pic[idx], data.positionInClass, data.vehicleClass, hi_player, state)
             # Vehicle class
             if _option["show_class"]:
-                self.update_cls(self.bars_cls[idx], veh_info.vehicleClass, state)
+                self.update_cls(self.bars_cls[idx], data.vehicleClass, state)
             # Vehicle in pit
             if _option["show_pit_status"]:
-                self.update_pit(self.bars_pit[idx], veh_info.inPit, veh_info.isYellow, veh_info.isFinished, state)
+                if data.finishState > 0:
+                    if data.finishState == 3:  # disqualify
+                        status_index = -1
+                    else:  # finished
+                        status_index = 4
+                elif data.penaltyType > 0:  # penalty
+                    status_index = 4 + data.penaltyType
+                elif data.inPit > 0:  # pit & garage
+                    status_index = data.inPit
+                elif data.isYellow:  # yellow flag
+                    status_index = 3
+                else:  # none
+                    status_index = 0
+                self.update_pit(self.bars_pit[idx], status_index, state)
             # Tyre compound
             if _option["show_tyre_compound"]:
-                self.update_tcp(self.bars_tcp[idx], veh_info.tireCompoundName, hi_player, state)
+                self.update_tcp(self.bars_tcp[idx], data.tireCompoundName, hi_player, state)
             # Pitstop count
             if _option["show_pitstop_count"]:
-                self.update_psc(self.bars_psc[idx], veh_info.numPitStops, veh_info.pitRequested, hi_player, state)
+                self.update_psc(self.bars_psc[idx], data.numPitStops, data.pitRequested, hi_player, state)
             # Remaining energy
             if _option["show_energy_remaining"]:
-                self.update_nrg(self.bars_nrg[idx], veh_info.energyRemaining, hi_player, state)
+                self.update_nrg(self.bars_nrg[idx], data.energyRemaining, hi_player, state)
             # Energy usage
             if _option["show_energy_usage"]:
-                nrg_usage = veh_info.energyHistory.used
-                nrg_average = veh_info.energyHistory.average
+                nrg_usage = data.energyHistory.used
+                nrg_average = data.energyHistory.average
                 if nrg_usage <= 0:
-                    nrg_usage = veh_info.fuelHistory.used
-                    nrg_average = veh_info.fuelHistory.average
+                    nrg_usage = data.fuelHistory.used
+                    nrg_average = data.fuelHistory.average
                 self.update_use(self.bars_use[idx], nrg_usage, nrg_average, hi_player, state)
             # Vehicle integrity
             if _option["show_vehicle_integrity"]:
-                self.update_dmg(self.bars_dmg[idx], veh_info.vehicleIntegrity, hi_player, state)
+                self.update_dmg(self.bars_dmg[idx], data.vehicleIntegrity, hi_player, state)
             # Incidents
             if _option["show_incidents"]:
-                self.update_icd(self.bars_icd[idx], veh_info.incidents, hi_player, state)
+                self.update_icd(self.bars_icd[idx], data.incidents, hi_player, state)
             # Track limits points
             if _option["show_track_limits_points"]:
-                self.update_tlp(self.bars_tlp[idx], veh_info.trackLimitsPoints, hi_player, state)
+                self.update_tlp(self.bars_tlp[idx], data.trackLimitsPoints, hi_player, state)
             # Stint laps
             if _option["show_stint_laps"]:
-                self.update_stl(self.bars_stl[idx], veh_info.currentStintLaps, veh_info.estimatedStintLaps, hi_player, state)
+                self.update_stl(self.bars_stl[idx], data.currentStintLaps, data.estimatedStintLaps, hi_player, state)
             # Speed trap
             if _option["show_speed_trap"]:
-                self.update_spd(self.bars_spd[idx], veh_info.speedTrap.speed, hi_player, state)
+                self.update_spd(self.bars_spd[idx], data.speedTrap.speed, hi_player, state)
             # Lift and coast time
             if _option["show_lift_and_coast_time"]:
-                self.update_lic(self.bars_lic[idx], veh_info.licoTimer.elapsed, veh_info.licoTimer.idling, hi_player, state)
+                self.update_lic(self.bars_lic[idx], data.licoTimer.elapsed, data.licoTimer.idling, hi_player, state)
 
     def row_count(self, rows: int) -> int:
         """Fork: number of rows, Watchlist hook"""
@@ -874,9 +913,19 @@ class Realtime(Overlay):
 
     def relative_list(self, player_idx: int):
         """Relative rows (time gap, vehicle index), ahead, player, behind"""
+        veh_total = minfo.vehicles.totalVehicles
+        if self.last_veh_total != veh_total:
+            active_dataset = minfo.vehicles.activeDataSet
+            self.last_veh_total = veh_total
+            self.dataset_ahead[:] = active_dataset
+            self.dataset_behind[:] = active_dataset
+
+        self.dataset_ahead.sort(key=sort_by_relative_ahead)
+        self.dataset_behind.sort(key=sort_by_relative_behind)
+
         return relative_data(
-            minfo.relative.relativeAhead,
-            minfo.relative.relativeBehind,
+            self.dataset_ahead,
+            self.dataset_behind,
             player_idx,
             self.max_veh_front,
             self.max_veh_behind,
@@ -994,7 +1043,7 @@ class Realtime(Overlay):
                 color_index = 0
             if data[-1]:
                 if self.wcfg["show_time_gap_sign"] and data[0] != 0:
-                    text = f"{-data[0]:+.{self.gap_decimals}f}"[:self.gap_width].strip(".")
+                    text = f"{data[0]:+.{self.gap_decimals}f}"[:self.gap_width].strip(".")
                 else:
                     text = f"{abs(data[0]):.{self.gap_decimals}f}"[:self.gap_width].strip(".")
             else:
@@ -1074,12 +1123,7 @@ class Realtime(Overlay):
         """Vehicle in pit"""
         if target.last != data:
             target.last = data
-            if data[2]:  # finish flag
-                index = 4
-            else:
-                index = data[0]
-                if data[1] and index == 0:  # show yellow flag outside pits
-                    index = 3
+            index = data[0]
             target.text = self.pit_status_text[index]
             target.fg, target.bg = self.bar_style_pit[index]
             target.update()
@@ -1344,12 +1388,12 @@ class Realtime(Overlay):
             return class_name, random_color_class(class_name)
         return class_name, self.wcfg["background_color_class"]
 
-    def set_laptime(self, laptime, valid: bool = True):
+    def set_laptime(self, laptime):
         """Set lap time"""
-        if 0 < laptime < DATA.MAX_SECONDS:
-            if valid:
+        if 1 < abs(laptime) < DATA.MAX_SECONDS:
+            if laptime > 0:
                 return calc.sec2laptime_full(laptime)
-            return f"*{calc.sec2laptime_full(laptime)}"
+            return f"*{calc.sec2laptime_full(-laptime)}"
         return DATA.TEXT_NOLAPTIME
 
     def set_pittime(self, inpit, pit_time):
@@ -1368,28 +1412,45 @@ def lap_difference_index(is_lapped, offset=2):
     return (is_lapped < 0) + (is_lapped > 0) * 2 + offset
 
 
-def relative_data(ahead_list: list, behind_list: list, player_index: int, max_ahead: int, max_behind: int):
+def relative_data(
+    dataset_ahead: list[VehicleData],
+    dataset_behind: list[VehicleData],
+    player_index: int,
+    max_ahead: int,
+    max_behind: int,
+    max_time: float = DATA.MAX_SECONDS,
+    data_none: tuple[float, int] = DATA.RELATIVE_NA,
+):
     """Generate relative time & index data"""
     # Yield ahead data
-    ahead_count = len(ahead_list)
-    while ahead_count < max_ahead:
-        ahead_count += 1
-        yield DATA.RELATIVE_NA
-    for ahead_data in ahead_list:
-        if ahead_count > max_ahead:
-            ahead_count -= 1
-        else:
-            yield ahead_data
+    ahead_count = len(dataset_ahead) - max_ahead
+    for idx in range(ahead_count, ahead_count + max_ahead):
+        if idx >= 0:
+            ahead_data = dataset_ahead[idx]
+            ahead_gap = ahead_data.relativeGapAhead
+            if ahead_gap > -max_time:  # check if gap time is valid
+                yield (ahead_gap, ahead_data.index)
+                continue
+        yield data_none
     # Yield player data
     yield (0.0, player_index)
     # Yield behind data
-    behind_count = 0
-    for behind_data in behind_list:
-        if behind_count < max_behind:
-            behind_count += 1
-            yield behind_data
-        else:
-            break
-    while behind_count < max_behind:
-        behind_count += 1
-        yield DATA.RELATIVE_NA
+    behind_count = len(dataset_behind)
+    for idx in range(max_behind):
+        if idx < behind_count:
+            behind_data = dataset_behind[idx]
+            behind_gap = behind_data.relativeGapBehind
+            if behind_gap < max_time:  # check if gap time is valid
+                yield (behind_gap, behind_data.index)
+                continue
+        yield data_none
+
+
+def sort_by_relative_ahead(data: VehicleData) -> float:
+    """Sort by relative ahead"""
+    return data.relativeGapAhead
+
+
+def sort_by_relative_behind(data: VehicleData) -> float:
+    """Sort by relative behind"""
+    return data.relativeGapBehind

@@ -23,6 +23,7 @@ from tinypedal.adapter.ams2_data import (
     AMS2SharedMemory,
     GameState,
     PitMode,
+    PitSchedule,
     RaceState,
     SessionState,
 )
@@ -467,6 +468,16 @@ def test_reader_values():
     data.mRaceStates[1] = RaceState.DNF
     data.mSessionState = SessionState.QUALIFY
     assert vehicle.finish_state(1) == 2
+
+    # Penalty type from pit schedule: 0 = none, 1 = drive through, 2 = stop go
+    assert vehicle.penalty_type(1) == 0
+    data.mPitSchedules[1] = PitSchedule.PLAYER_REQUESTED
+    assert vehicle.penalty_type(1) == 0
+    data.mPitSchedules[1] = PitSchedule.DRIVE_THROUGH
+    assert vehicle.penalty_type(1) == 1
+    assert vehicle.number_penalties(1) == 1
+    data.mPitSchedules[1] = PitSchedule.STOP_GO
+    assert vehicle.penalty_type(1) == 2
 
     # Snow counts as precipitation
     session = ams2_reader.Session(info)

@@ -956,6 +956,15 @@ class Vehicle(_reader.Vehicle, DataAdapter):
         """Number of penalties"""
         return int(self.shmm.ams2Data.mPitSchedules[self.index_of(index)] in PIT_PENALTY)
 
+    def penalty_type(self, index: int | None = None) -> int:
+        """Most outstanding penalty type, 0 = no penalty, 1 = drive through, 2 = stop go"""
+        schedule = self.shmm.ams2Data.mPitSchedules[self.index_of(index)]
+        if schedule == PitSchedule.STOP_GO:
+            return 2
+        if schedule == PitSchedule.DRIVE_THROUGH:
+            return 1
+        return 0
+
     def pit_request(self, index: int | None = None) -> bool:
         """Is requested pit"""
         return self.shmm.ams2Data.mPitSchedules[self.index_of(index)] in PIT_REQUESTED

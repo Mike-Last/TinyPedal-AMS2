@@ -547,10 +547,14 @@ class Session(_reader.Session, DataAdapter):
         return acc_sky_type(self.shmm.accGraphicsInfo.rainIntensity)
 
     def grip_level(self) -> float:
-        """Track base grip level, convert to fraction 0.0 to 1.0"""
+        """Track base grip level, convert to fraction 0.0 to 1.0
+
+        Grip level in percent:
+            0=green, 50=fast, 100=optimum
+        """
         grip = self.shmm.accGraphicsInfo.trackGripStatus
         if grip == 1:
-            return 0.6
+            return 0.5
         if grip == 2:
             return 1.0
         return 0.0
@@ -720,19 +724,24 @@ class Timing(_reader.Timing, DataAdapter):
         ))
 
     def estimated_laptime(self, index: int | None = None) -> float:
-        """Estimated lap time (seconds)"""
+        """Estimated lap time (seconds), default to 120.0 if zero"""
         length = ACC_TRACK_LENGTH(self.shmm.accStaticInfo.trackName)
         if length <= 0:
             length = self.udp.trackData.trackMeters
-        return length / 40
+        laptime = length / 40
+        if laptime > 0:
+            return laptime
+        return 120.0
 
     def estimated_time_into(self, index: int | None = None) -> float:
         """Estimated time into lap (seconds)"""
         length = ACC_TRACK_LENGTH(self.shmm.accStaticInfo.trackName)
         if length <= 0:
             length = self.udp.trackData.trackMeters
-        estimated_laptime = length / 40
-        return rmnan(estimated_laptime * self.udp_carinfo(index).splinePosition)
+        laptime = length / 40
+        if laptime <= 0:
+            laptime = 120.0
+        return rmnan(laptime * self.udp_carinfo(index).splinePosition)
 
     def last_sector(self, index: int | None = None) -> float:
         """Last sector time (seconds)"""
@@ -950,17 +959,24 @@ class Vehicle(_reader.Vehicle, DataAdapter):
     def in_paddock(self, index: int | None = None) -> int:
         """Is in paddock (either pit lane or garage), 0 = on track, 1 = pit lane, 2 = garage"""
         data = self.udp_carinfo(index)
-        in_pit = data.inPitLane
-        return 2 if in_pit and data.inGarage else in_pit
+        if data.inPitLane:
+            if data.inGarage:
+                return 2
+            return 1
+        return 0
 
-    def number_pitstops(self, index: int | None = None, penalty: int = 0) -> int:
+    def number_pitstops(self, index: int | None = None) -> int:
         """Number of pit stops"""
-        return -penalty if penalty else self.udp_carinfo(index).pitStops
+        return self.udp_carinfo(index).pitStops
 
     def number_penalties(self, index: int | None = None) -> int:
         """Number of penalties"""
         if self.udp_carinfo(index).eventType == 3:
             return 1
+        return 0
+
+    def penalty_type(self, index: int | None = None) -> int:
+        """Most outstanding penalty type, 0 = no penalty, 1 = drive through, 2 = stop go"""
         return 0
 
     def pit_request(self, index: int | None = None) -> bool:

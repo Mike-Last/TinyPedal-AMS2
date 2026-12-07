@@ -23,8 +23,9 @@ Navigation Widget
 from PySide2.QtCore import QPointF, QRectF, Qt
 from PySide2.QtGui import QBrush, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 
-from .. import api, minfo
 from .. import calculation as calc
+from .. import minfo
+from ..module_info import VehicleData
 from ._base import Overlay
 
 
@@ -144,7 +145,7 @@ class Realtime(Overlay):
         # Draw map
         self.draw_map_image(painter)
         # Draw vehicles
-        self.draw_vehicle(painter, minfo.vehicles.dataSet, minfo.relative.drawOrder)
+        self.draw_vehicle(painter)
         # Apply mask
         if self.wcfg["show_fade_out"]:
             painter.setCompositionMode(QPainter.CompositionMode_DestinationOut)
@@ -202,13 +203,13 @@ class Realtime(Overlay):
             # Create start/finish path
             sfinish_path = QPainterPath()
             self.create_sector_path(
-                sfinish_path, self.map_scaled, 0, self.wcfg["start_line_length"]
+                sfinish_path, self.map_scaled, self.wcfg["start_line_length"], 0
             )
             # Create sectors paths
             sector_path = QPainterPath()
             for index in raw_sectors:
                 self.create_sector_path(
-                    sector_path, self.map_scaled, index, self.wcfg["sector_line_length"]
+                    sector_path, self.map_scaled, self.wcfg["sector_line_length"], index
                 )
         else:
             self.map_scaled = None
@@ -225,13 +226,14 @@ class Realtime(Overlay):
     def draw_map_image(self, painter):
         """Draw map image"""
         # Transform map coordinates
+        plr_data = minfo.vehicles.playerData
         # Player vehicle orientation yaw radians + 180 deg rotation correction
-        plr_ori_rad = api.read.vehicle.orientation_yaw() + 3.14159265
+        plr_ori_rad = plr_data.relativeOrientationRadians + 3.14159265
         # x, y position & offset relative to player
         rot_pos_x, rot_pos_y = calc.rotate_coordinate(
             plr_ori_rad,   # plr_ori_rad, rotate view
-            api.read.vehicle.position_longitudinal() * self.global_scale - self.map_offset[0],
-            api.read.vehicle.position_lateral() * self.global_scale - self.map_offset[1]
+            plr_data.worldPositionX * self.global_scale - self.map_offset[0],
+            plr_data.worldPositionY * self.global_scale - self.map_offset[1]
         )
         # Apply center offset & rotation
         painter.translate(self.area_center - rot_pos_x, self.veh_offset_y - rot_pos_y)
@@ -259,7 +261,7 @@ class Realtime(Overlay):
 
         painter.resetTransform()
 
-    def draw_vehicle(self, painter, veh_info, veh_draw_order):
+    def draw_vehicle(self, painter):
         """Draw vehicles"""
         if self.wcfg["show_circle_vehicle_shape"]:
             draw_shape = painter.drawEllipse
@@ -267,8 +269,9 @@ class Realtime(Overlay):
             draw_shape = painter.drawPolygon
 
         # Draw vehicle within view range
-        for index in veh_draw_order:
-            data = veh_info[index]
+        for data in minfo.vehicles.drawOrder:
+            if data.inPit == 2:
+                continue
             # Draw player vehicle
             if data.isPlayer:
                 painter.setPen(self.pen_outline["player"])
@@ -318,28 +321,27 @@ class Realtime(Overlay):
         painter.drawEllipse(0, 0, self.area_size, self.area_size)
 
     # Additional methods
-    def color_vehicle(self, veh_info):
+    def color_vehicle(self, data: VehicleData):
         """Compare lap differences & set color"""
-        if veh_info.isYellow and not veh_info.inPit:
+        if data.isYellow and not data.inPit:
             return self.brush_overall["yellow"]
-        if veh_info.inPit and not veh_info.isPlayer:
+        if data.inPit and not data.isPlayer:
             return self.brush_overall["in_pit"]
-        if veh_info.isPlayer:
+        if data.isPlayer:
             return self.brush_overall["player"]
-        if veh_info.positionOverall == 1:
+        if data.positionOverall == 1:
             return self.brush_overall["leader"]
-        if veh_info.isLapped > 0:
+        if data.isLapped > 0:
             return self.brush_overall["laps_ahead"]
-        if veh_info.isLapped < 0:
+        if data.isLapped < 0:
             return self.brush_overall["laps_behind"]
         return self.brush_overall["same_lap"]
 
-    def create_sector_path(self, path, dataset, node_index, length):
+    def create_sector_path(self, path: QPainterPath, dataset: tuple, length: float, node_index: int):
         """Create sector line path"""
-        max_node = len(dataset) - 1
         pos_x1, pos_y1, pos_x2, pos_y2 = calc.line_intersect_coords(
-            dataset[calc.zero_max(node_index, max_node)],  # point a
-            dataset[calc.zero_max(node_index + 1, max_node)],  # point b
+            dataset[node_index],  # point a
+            dataset[node_index + 1],  # point b
             1.57079633,  # 90 degree rotation
             length
         )

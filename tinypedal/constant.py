@@ -21,6 +21,7 @@ Constants
 """
 
 import sys
+import time
 from types import MappingProxyType
 
 from .decorator import constantclass
@@ -209,6 +210,7 @@ class DATA:
     TYRE_ICO_NA = (ABS_ZERO_CELSIUS,) * 12  # FL*3, FR*3, RL*3, RR*3
     WHEELS_DELTA_DEFAULT = (0.0, *WHEELS_ZERO)  # pos, target set
     RELATIVE_NA = (0.0, -1)  # relative time gap, player index
+    STANDINGS_DEFAULT = (0, -1)  # player index, class gap
     VERSION_NA = (0, 0, 0)  # major, minor, patch
     DATE_NA = (0, 0, 0)  # year, month, day
 
@@ -282,6 +284,7 @@ class FILE:
     EXT_ENERGY = ".energy"
     EXT_FUEL = ".fuel"
     EXT_SECTOR = ".sector"
+    EXT_TPCP = ".tpcp"
     EXT_TPPN = ".tppn"
     EXT_TPTN = ".tptn"
     EXT_STATS = ".stats"
@@ -302,6 +305,7 @@ class FILE:
     # Specific
     FILTER_CONSUMPTION = qfile_filter(EXT_CONSUMPTION, "Consumption History")
     FILTER_GPLINI = qfile_filter(EXT_INI, "GPL Pace Notes")
+    FILTER_TPCP = qfile_filter(EXT_TPCP, "TinyPedal Checkpoints")
     FILTER_TPPN = qfile_filter(EXT_TPPN, "TinyPedal Pace Notes")
     FILTER_TPTN = qfile_filter(EXT_TPTN, "TinyPedal Track Notes")
     FILTER_TYRESTRATEGY = qfile_filter(EXT_TYRESTRATEGY, "TinyPedal Tyre Strategy")
@@ -318,7 +322,7 @@ class FILE:
     STATS_DRIVER = f"driver{EXT_STATS}"
 
     # Log file
-    LOG_APP = f"tinypedal{EXT_LOG}"
+    LOG_APP = f"tinypedal-{time.strftime('%Y-%m-%d-%H-%M-%S')}{EXT_LOG}"
     LOG_PID = f"pid{EXT_LOG}"
 
     # Document file

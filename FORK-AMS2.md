@@ -30,7 +30,7 @@ The fork adds:
   hotkey, and a widget's own `set_widget_hidden()`) leaves widget windows shown but draws nothing, instead of hiding them. OpenKneeboard and other
   window capture tools keep showing the last frame of a hidden window. With translucent background
   turned off, widgets are hidden as before.
-- **Build fix**: `Qt5Qml.dll` is bundled by `freeze_py2exe.py`, without it the py2exe build fails at startup.
+- **Build fix**: `Qt5Qml.dll` is bundled by `build_win.py`, without it the py2exe build fails at startup.
 
 See the README and `docs/customization.md` for what the AMS2 API supports and what the game does not provide.
 
@@ -64,7 +64,7 @@ a folder outside the install folder, e.g. `Documents\TinyPedal\settings\`.
 uv venv --python 3.10 .venv
 uv pip install --python .venv PySide2==5.15.2.1 psutil==6.1.1 py2exe==0.14.2.0
 git submodule update --init
-.venv/Scripts/python freeze_py2exe.py -c
+.venv/Scripts/python build_win.py -c
 ```
 
 The build lands in `dist\TinyPedal` and `-c` wipes that folder first, so do not run TinyPedal from it.

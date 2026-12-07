@@ -20,7 +20,7 @@
 Traffic Widget
 """
 
-from .. import api, minfo, units
+from .. import minfo, units
 from ..constant import DATA
 from ..formatter import random_color_class, shorten_driver_name
 from ._base import Overlay
@@ -139,9 +139,10 @@ class Realtime(Overlay):
 
     def timerEvent(self, event):
         """Update when vehicle on track"""
-        veh_data = minfo.vehicles.dataSet
-        player_index = minfo.vehicles.playerIndex
-        player_laptime = api.read.timing.estimated_laptime()
+        veh_info = minfo.vehicles
+        veh_dataset = veh_info.dataSet
+        player_index = veh_info.playerIndex
+        player_laptime = veh_info.playerData.estimatedLapTime
 
         ahead_overtake_laps = DATA.MAX_SECONDS
         ahead_overtake_timegap = 0.0
@@ -153,72 +154,63 @@ class Realtime(Overlay):
 
         leader_overtake_laps = 0.0
         leader_overtake_timegap = 0.0
-        leader_overtake_index = minfo.vehicles.leaderIndex
+        leader_overtake_index = veh_info.leaderIndex
 
-        if player_laptime > 0:
-            relative_ahead = minfo.relative.relativeAhead
-            relative_behind = minfo.relative.relativeBehind
-            delta_time_interval_ahead = minfo.relative.relativeDeltaAhead
-            delta_time_interval_behind = minfo.relative.relativeDeltaBehind
-
+        for data in veh_info.activeDataSet:
+            if data.isPlayer or data.inPit:
+                continue
+            opt_index = data.index
             # Ahead
-            for ahead_timegap, ahead_index in relative_ahead:
-                if veh_data[ahead_index].inPit:
-                    continue
+            ahead_timegap = data.relativeGapAhead
+            ahead_delta_timegap = data.relativeDeltaAhead.long
 
-                avg_delta_timegap = delta_time_interval_ahead[ahead_index].long
+            if ahead_delta_timegap > 0:
+                ahead_laps = -ahead_timegap / ahead_delta_timegap / player_laptime
+            else:
+                ahead_laps = 0
 
-                if avg_delta_timegap > 0:
-                    ahead_laps = ahead_timegap / avg_delta_timegap / player_laptime
-                else:
-                    ahead_laps = 0
-
-                if 0 < ahead_laps < ahead_overtake_laps:
-                    ahead_overtake_laps = ahead_laps
-                    ahead_overtake_timegap = ahead_timegap
-                    ahead_overtake_index = ahead_index
-
-            if ahead_overtake_laps >= DATA.MAX_SECONDS:
-                ahead_overtake_laps = 0.0
-
+            if 0 < ahead_laps < ahead_overtake_laps:
+                ahead_overtake_laps = ahead_laps
+                ahead_overtake_timegap = ahead_timegap
+                ahead_overtake_index = opt_index
             # Behind
-            for behind_timegap, behind_index in relative_behind:
-                if veh_data[behind_index].inPit:
-                    continue
+            behind_timegap = data.relativeGapBehind
+            behind_delta_timegap = data.relativeDeltaBehind.long
 
-                avg_delta_timegap = delta_time_interval_behind[behind_index].long
+            if behind_delta_timegap > 0:
+                behind_laps = behind_timegap / behind_delta_timegap / player_laptime
+            else:
+                behind_laps = 0
 
-                if avg_delta_timegap > 0:
-                    behind_laps = -behind_timegap / avg_delta_timegap / player_laptime
-                else:
-                    behind_laps = 0
+            if 0 < behind_laps < behind_overtake_laps:
+                behind_overtake_laps = behind_laps
+                behind_overtake_timegap = behind_timegap
+                behind_overtake_index = opt_index
 
-                if 0 < behind_laps < behind_overtake_laps:
-                    behind_overtake_laps = behind_laps
-                    behind_overtake_timegap = behind_timegap
-                    behind_overtake_index = behind_index
+            if opt_index == leader_overtake_index:
+                leader_overtake_laps = behind_laps
+                leader_overtake_timegap = behind_timegap
 
-                if behind_index == leader_overtake_index:
-                    leader_overtake_laps = behind_laps
-                    leader_overtake_timegap = behind_timegap
+        if ahead_overtake_laps >= DATA.MAX_SECONDS:
+            ahead_overtake_laps = 0.0
 
-            if behind_overtake_laps >= DATA.MAX_SECONDS:
-                behind_overtake_laps = 0.0
+        if behind_overtake_laps >= DATA.MAX_SECONDS:
+            behind_overtake_laps = 0.0
 
         if self.wcfg["show_class"]:
             if self.show_slower_ahead:
-                veh_info = veh_data[ahead_overtake_index]
-                self.update_class(self.bar_classes[0], veh_info.vehicleClass, veh_info.driverName)
+                opt_data = veh_dataset[ahead_overtake_index]
+                self.update_class(self.bar_classes[0], opt_data.vehicleClass, opt_data.driverName)
             if self.show_race_leader:
-                veh_info = veh_data[leader_overtake_index]
-                self.update_class(self.bar_classes[1], veh_info.vehicleClass, veh_info.driverName)
+                opt_data = veh_dataset[leader_overtake_index]
+                self.update_class(self.bar_classes[1], opt_data.vehicleClass, opt_data.driverName)
             if self.show_faster_behind:
-                veh_info = veh_data[behind_overtake_index]
-                self.update_class(self.bar_classes[2], veh_info.vehicleClass, veh_info.driverName)
+                opt_data = veh_dataset[behind_overtake_index]
+                self.update_class(self.bar_classes[2], opt_data.vehicleClass, opt_data.driverName)
 
         if self.wcfg["show_estimated_laps"]:
-            plr_lap_progress = 1 - veh_data[player_index].currentLapProgress
-            opt_lap_progress = 1 - veh_data[ahead_overtake_index].currentLapProgress
+            plr_lap_progress = 1 - veh_dataset[player_index].currentLapProgress
+            opt_lap_progress = 1 - veh_dataset[ahead_overtake_index].currentLapProgress
             if self.show_slower_ahead:
                 self.update_laps(self.bar_laps[0], ahead_overtake_laps, opt_lap_progress)
             if self.show_race_leader:

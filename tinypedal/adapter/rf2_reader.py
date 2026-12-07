@@ -459,7 +459,7 @@ class Session(_reader.Session, DataAdapter):
         """Rain severity (fraction), range 0.0 - 1.0
 
         Rain in percent:
-            1-10 drizzle, 11-20 light rain, 21-40 rain, 41-60 heavy rain, 61-100 storm
+            1-10=drizzle, 11-20=light rain, 21-40=rain, 41-60=heavy rain, 61-100=storm
 
         Notes:
             - Game API only reports those data with limited accuracy,
@@ -628,12 +628,12 @@ class Switch(_reader.Switch, DataAdapter):
 
     def drs_status(self, index: int | None = None) -> int:
         """DRS status, 0 not_available, 1 available, 2 allowed(not activated), 3 activated"""
-        tele_veh = self.shmm.rf2TeleVeh(index)
-        status = tele_veh.mRearFlapLegalStatus
+        data = self.shmm.rf2TeleVeh(index)
+        status = data.mRearFlapLegalStatus
         if status == 1:
             return 1  # available
         if status == 2:
-            if tele_veh.mRearFlapActivated:
+            if data.mRearFlapActivated:
                 return 3  # activated
             return 2  # allowed
         return 0  # not_available
@@ -658,8 +658,8 @@ class Timing(_reader.Timing, DataAdapter):
 
     def current_laptime(self, index: int | None = None) -> float:
         """Current lap time (seconds)"""
-        tele_veh = self.shmm.rf2TeleVeh(index)
-        laptime = rmnan(tele_veh.mElapsedTime - tele_veh.mLapStartET)
+        data = self.shmm.rf2TeleVeh(index)
+        laptime = rmnan(data.mElapsedTime - data.mLapStartET)
         if laptime < 0:
             return 0.0
         return laptime
@@ -695,8 +695,11 @@ class Timing(_reader.Timing, DataAdapter):
         ))
 
     def estimated_laptime(self, index: int | None = None) -> float:
-        """Estimated lap time (seconds)"""
-        return rmnan(self.shmm.rf2ScorVeh(index).mEstimatedLapTime)
+        """Estimated lap time (seconds), default to 120.0 if zero"""
+        laptime = self.shmm.rf2ScorVeh(index).mEstimatedLapTime
+        if laptime > 0:
+            return laptime
+        return 120.0
 
     def estimated_time_into(self, index: int | None = None) -> float:
         """Estimated time into lap (seconds)"""
@@ -735,17 +738,17 @@ class Tyre(_reader.Tyre, DataAdapter):
 
     def compound_name(self, index: int | None = None) -> tuple[str, ...]:
         """Tyre compound name set"""
-        tele_veh = self.shmm.rf2TeleVeh(index)
-        front = tostr(tele_veh.mFrontTireCompoundName)
-        rear = tostr(tele_veh.mRearTireCompoundName)
+        data = self.shmm.rf2TeleVeh(index)
+        front = tostr(data.mFrontTireCompoundName)
+        rear = tostr(data.mRearTireCompoundName)
         return front, front, rear, rear
 
     def compound_class(self, index: int | None = None) -> tuple[str, ...]:
         """Tyre compound name set with class name prefix"""
-        tele_veh = self.shmm.rf2TeleVeh(index)
+        data = self.shmm.rf2TeleVeh(index)
         class_name = tostr(self.shmm.rf2ScorVeh(index).mVehicleClass)
-        front = f"{class_name} - {tostr(tele_veh.mFrontTireCompoundName)}"
-        rear = f"{class_name} - {tostr(tele_veh.mRearTireCompoundName)}"
+        front = f"{class_name} - {tostr(data.mFrontTireCompoundName)}"
+        rear = f"{class_name} - {tostr(data.mRearTireCompoundName)}"
         return front, front, rear, rear
 
     def surface_temperature_avg(self, index: int | None = None) -> tuple[float, ...]:
@@ -943,15 +946,23 @@ class Vehicle(_reader.Vehicle, DataAdapter):
     def in_paddock(self, index: int | None = None) -> int:
         """Is in paddock (either pit lane or garage), 0 = on track, 1 = pit lane, 2 = garage"""
         state = self.shmm.rf2ScorVeh(index)
-        return 2 if state.mInGarageStall else state.mInPits
+        if state.mInGarageStall:
+            return 2
+        if state.mInPits:
+            return 1
+        return 0
 
-    def number_pitstops(self, index: int | None = None, penalty: int = 0) -> int:
+    def number_pitstops(self, index: int | None = None) -> int:
         """Number of pit stops"""
-        return -penalty if penalty else self.shmm.rf2ScorVeh(index).mNumPitstops
+        return self.shmm.rf2ScorVeh(index).mNumPitstops
 
     def number_penalties(self, index: int | None = None) -> int:
         """Number of penalties"""
         return self.shmm.rf2ScorVeh(index).mNumPenalties
+
+    def penalty_type(self, index: int | None = None) -> int:
+        """Most outstanding penalty type, 0 = no penalty, 1 = drive through, 2 = stop go"""
+        return 0
 
     def pit_request(self, index: int | None = None) -> bool:
         """Is requested pit, 0 = none, 1 = request, 2 = entering, 3 = stopped, 4 = exiting"""

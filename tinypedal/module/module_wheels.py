@@ -415,13 +415,13 @@ def calc_brake_wear(output: WheelsInfo, min_delta_distance: float, min_failure_t
         if max(brake_curr_set) < 0:
             continue
 
-        brake_input = api.read.inputs.brake()
         elapsed_time = api.read.timing.elapsed()
         delta_time = elapsed_time - last_elapsed_time
         last_elapsed_time = elapsed_time
         if delta_time <= 0:
             continue
 
+        brake_input = api.read.inputs.brake()
         wheel_rot = api.read.wheel.rotation()
         lap_number = api.read.lap.completed()
         pos_curr = api.read.lap.distance()
@@ -469,6 +469,7 @@ def calc_brake_wear(output: WheelsInfo, min_delta_distance: float, min_failure_t
                 failure_timer[idx] = 0.0
             elif (
                 brake_input > 0.2  # min 20% brake input
+                and not realtime_state.spectating
                 and failure_timer[idx] < min_failure_time
                 and abs(wheel_rot[idx]) > 4  # min 4 rotation per second
             ):

@@ -27,4 +27,4 @@ jobs:
         run: python -m pytest tests/test_ams2_connector.py tests/test_watchlist.py -q -p no:cacheprovider
 
       - name: Build
-        run: python freeze_py2exe.py -c
+        run: python build_win.py -c

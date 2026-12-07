@@ -13,9 +13,12 @@
 
 TinyPedal is a Free and Open Source telemetry overlay application for racing simulation.
 
-Focuses on minimalist design, light-weight and efficiency, extensive customization and data analysis. Features a large collection of highly configurable overlay widgets and data modules, advanced fuel calculator and editing tools.
+Focuses on minimalist design, light-weight and efficiency, extensive customization and data analysis. Features a large collection of highly configurable and performance-optimized overlay widgets, data calculation modules, advanced fuel calculator and editing tools.
 
 Currently supports `Assetto Corsa Competizione`, `Automobilista 2`, `Le Mans Ultimate`, `rFactor 2`, and runs on `Windows` and `Linux`.
+
+**TinyPedal is nonprofit project, developed and maintained by sim racing enthusiasts and volunteers.**\
+See [docs\contributors.md](./docs/contributors.md) file for full list of developers and contributors.
 
 [Download (this fork)](https://github.com/Mike-Last/TinyPedal-AMS2/releases) -
 [Quick Start](#quick-start) -
@@ -163,7 +166,7 @@ Note, if game cannot generate `rFactor2SharedMemoryMapPlugin64.dll` entry in `Cu
 > [!IMPORTANT]
 > Make sure to check Python version before installing additional dependencies.
 >
-> PySide2 may not be available for Python version higher than 3.10; or requires PySide6 instead for running with newer Python version. PySide6 is currently supported only via command line argument, see [Command Line Arguments](https://github.com/TinyPedal/TinyPedal/wiki/User-Guide#command-line-arguments) in User Guide for details.
+> PySide2 may not be available for Python version higher than 3.10; or requires PySide6 instead for running with newer Python version. PySide6 is supported via command line argument, see [Command Line Arguments](https://github.com/TinyPedal/TinyPedal/wiki/User-Guide#command-line-arguments) in User Guide for details.
 
 ### Download source code
 
@@ -230,20 +233,36 @@ python run.py
 
 Executable file can be built with [py2exe](http://www.py2exe.org).
 
-To install py2exe, run command:
+> [!NOTE]
+> For building with `PySide2`, `py2exe` version `0.12.0.0` or higher is required (but no higher than `0.13.0.2`).\
+> For building with `PySide6`, `py2exe` version `0.13.0.2` or higher is required.
+
+To install `py2exe`, run command:
 ```sh
 pip3 install py2exe
 ```
 
-To build executable file, run command:
+To install a specific `py2exe` version, such as `0.13.0.2`, run command:
 ```sh
-python freeze_py2exe.py
+pip3 install py2exe==0.13.0.2
+```
+
+To build executable file with `PySide2`, run command:
+```sh
+python build_win.py
+```
+
+Alternatively, to build with `PySide6` instead, run command:
+```sh
+python build_win.py --pyside 6
 ```
 
 After building completed, executable file can be found in `dist\TinyPedal` folder.
 
-> [!NOTE]
-> The build script only supports py2exe `v0.12.0.0` or higher. The build script does not support `PySide6`.
+The build script also supports command line arguments, type following command to check for available arguments:
+```sh
+python build_win.py --help
+```
 
 ## Running on Linux
 
@@ -323,9 +342,3 @@ TinyPedal is free software and licensed under the terms of the GNU General Publi
 TinyPedal icon, as well as image files located in `images` folder, are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 Licenses and notices file for third-party software are located in `docs\licenses` folder, see [THIRDPARTYNOTICES.txt](./docs/licenses/THIRDPARTYNOTICES.txt) file for details.
-
-## Credits
-
-TinyPedal is a non-profit project, developed and maintained by sim racing enthusiasts and volunteers.
-
-See [docs\contributors.md](./docs/contributors.md) file for full list of developers and contributors.

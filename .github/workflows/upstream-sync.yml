@@ -134,7 +134,7 @@ jobs:
         if: github.event_name != 'schedule' || steps.upstream.outputs.new == 'true'
         shell: pwsh
         run: |
-          python freeze_py2exe.py -c
+          python build_win.py -c
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $exe = "dist\TinyPedal\tinypedal.exe"
           if (-not (Test-Path $exe)) { Write-Host "::error::build output not found"; exit 1 }

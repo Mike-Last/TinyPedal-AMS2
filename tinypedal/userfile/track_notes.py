@@ -25,17 +25,18 @@ from __future__ import annotations
 import csv
 import logging
 import os
-from operator import itemgetter
 from typing import Any, Callable, Iterable
 
 from ..constant import DATA, FILE
 
 NOTESTYPE_PACE = "Pace Notes"
 NOTESTYPE_TRACK = "Track Notes"
+NOTESTYPE_CHECKPOINT = "Checkpoints"
 
 COLUMN_DISTANCE = "distance"
 COLUMN_PACENOTE = "pace note"
 COLUMN_TRACKNOTE = "track note"
+COLUMN_CHECKPOINT = "checkpoint"
 COLUMN_COMMENT = "comment"
 COLUMN_TAGS = "tags"
 
@@ -43,10 +44,16 @@ TAG_PITNOTES = "#pit"
 
 HEADER_PACE_NOTES = COLUMN_DISTANCE, COLUMN_PACENOTE, COLUMN_COMMENT, COLUMN_TAGS
 HEADER_TRACK_NOTES = COLUMN_DISTANCE, COLUMN_TRACKNOTE, COLUMN_COMMENT, COLUMN_TAGS
+HEADER_CHECKPOINTS = COLUMN_DISTANCE, COLUMN_CHECKPOINT
 
 METADATA_FIELDNAMES = "TITLE", "AUTHOR", "DATE", "DESCRIPTION"
 
 logger = logging.getLogger(__name__)
+
+
+def sort_by_column(column_key: str):
+    """Sort by column key (dict)"""
+    return lambda data: data[column_key]
 
 
 def set_notes_filter(notes_type: str) -> str:
@@ -58,6 +65,12 @@ def set_notes_filter(notes_type: str) -> str:
             FILE.FILTER_GPLINI,
             FILE.FILTER_CSV,
             FILE.FILTER_INI,
+            FILE.FILTER_ALL,
+        )
+    elif notes_type == NOTESTYPE_CHECKPOINT:
+        filter_set = (  # checkpoints filters
+            FILE.FILTER_TPCP,
+            FILE.FILTER_CSV,
             FILE.FILTER_ALL,
         )
     else:
@@ -76,7 +89,18 @@ def set_notes_header(notes_type: str) -> tuple[str, ...]:
     """Set notes header"""
     if notes_type == NOTESTYPE_PACE:
         return HEADER_PACE_NOTES
+    if notes_type == NOTESTYPE_CHECKPOINT:
+        return HEADER_CHECKPOINTS
     return HEADER_TRACK_NOTES
+
+
+def set_notes_extension(notes_type: str) -> str:
+    """Set notes extension"""
+    if notes_type == NOTESTYPE_PACE:
+        return FILE.EXT_TPPN
+    if notes_type == NOTESTYPE_CHECKPOINT:
+        return FILE.EXT_TPCP
+    return FILE.EXT_TPTN
 
 
 def set_notes_header_by_filter(file_filter: str) -> tuple[str, ...]:
@@ -87,6 +111,8 @@ def set_notes_header_by_filter(file_filter: str) -> tuple[str, ...]:
         return HEADER_PACE_NOTES
     if file_filter == FILE.FILTER_GPLINI:
         return HEADER_PACE_NOTES
+    if file_filter == FILE.FILTER_TPCP:
+        return HEADER_CHECKPOINTS
     return ()
 
 
@@ -131,7 +157,7 @@ def parse_csv_notes(notes_file: Iterable[str], table_header: tuple[str, ...]):
     # Load notes
     notes_reader = csv.DictReader(notes_file, fieldnames=notes_header, restval="", restkey="unknown")
     notes_temp = (note_line for note_line in notes_reader if verify_notes(note_line, column_key))
-    return sorted(notes_temp, key=itemgetter(column_key)), meta_info
+    return sorted(notes_temp, key=sort_by_column(column_key)), meta_info
 
 
 def parse_gpl_notes(notes_file: Iterable[str], table_header: tuple[str, ...]):
@@ -169,7 +195,7 @@ def parse_gpl_notes(notes_file: Iterable[str], table_header: tuple[str, ...]):
                     table_header[2]: comment,
                 }
             )
-    return sorted(notes_temp, key=itemgetter(column_key)), meta_info
+    return sorted(notes_temp, key=sort_by_column(column_key)), meta_info
 
 
 def parse_csv_notes_only(notes_file: Iterable[str], table_header: tuple[str, ...]):
@@ -185,12 +211,17 @@ def parse_csv_notes_only(notes_file: Iterable[str], table_header: tuple[str, ...
         raise ValueError
     notes_reader = csv.DictReader(notes_file, fieldnames=notes_header, restval="", restkey="unknown")
     notes_temp = (note_line for note_line in notes_reader if verify_notes(note_line, column_key))
-    return sorted(notes_temp, key=itemgetter(column_key))
+    return sorted(notes_temp, key=sort_by_column(column_key))
 
 
 def load_notes_file(
-    filepath: str, filename: str, table_header: tuple[str, ...],
-    parser: Callable = parse_csv_notes, extension: str = ""):
+    filepath: str,
+    filename: str,
+    table_header: tuple[str, ...],
+    parser: Callable = parse_csv_notes,
+    extension: str = "",
+    notes_type: str = NOTESTYPE_TRACK,
+):
     """Load notes file"""
     try:
         filename_full = f"{filepath}{filename}{extension}"
@@ -201,9 +232,9 @@ def load_notes_file(
             return parser(temp_file, table_header)
 
     except FileNotFoundError:
-        logger.info("MISSING: track notes (%s) data", extension)
+        logger.info("MISSING: %s (%s) data", notes_type, extension)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OSError):
-        logger.info("MISSING: invalid track notes (%s) data", extension)
+        logger.info("MISSING: invalid %s (%s) data", notes_type, extension)
     return None
 
 

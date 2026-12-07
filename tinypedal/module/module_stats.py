@@ -22,7 +22,7 @@ Stats module
 
 from __future__ import annotations
 
-from time import localtime, strftime
+from time import strftime
 
 from .. import api, minfo, realtime_state
 from .. import calculation as calc
@@ -51,6 +51,8 @@ class Realtime(DataModule):
         reset = False
         vehicle_resets = None
         update_interval = self.idle_interval
+
+        setting_telemetry = self.cfg.telemetry
 
         gen_auto_backup_car_setup = auto_backup_car_setup(
             filepath=self.cfg.path.car_setups,
@@ -81,7 +83,7 @@ class Realtime(DataModule):
 
                 gen_record_driver_stats.send(vehicle_resets)
 
-                if self.cfg.telemetry["enable_auto_backup_car_setup"]:
+                if setting_telemetry["enable_auto_backup_car_setup"]:
                     gen_auto_backup_car_setup.send(vehicle_resets)
 
             else:
@@ -313,7 +315,7 @@ def auto_backup_car_setup(filepath: str):
                     if last_data_hash != data_hash:
                         temp_filename = set_car_setup_filename(
                             api.alias,
-                            strftime("%Y-%m-%d %H-%M-%S", localtime()),
+                            strftime("%Y-%m-%d %H-%M-%S"),
                             api.read.session.track_name(),
                             api.read.vehicle.class_name(),
                             api.read.vehicle.vehicle_model(),

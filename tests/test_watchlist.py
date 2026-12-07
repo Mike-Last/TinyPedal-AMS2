@@ -16,21 +16,27 @@ from tinypedal.widget import watchlist
 LAP_TIME = 100.0
 PLAYER = 0
 DRIVERS = ("Player", "Alice Smith", "Bob", "alice jones", "Carol", "Dave", "Bobby")
-# Time gap ahead of player on track (seconds), gap behind is gap ahead - lap time
+# Time gap ahead of player on track (seconds), gap behind is lap time - gap ahead
 GAP_AHEAD = {1: 2.0, 2: 10.0, 3: 90.0, 4: 49.0, 5: 51.0, 6: 30.0}
 NA = DATA.RELATIVE_NA
 
 
+def vehicle(index: int, name: str) -> SimpleNamespace:
+    """Vehicle data as set by module_vehicles: gap ahead negative, behind positive"""
+    if index == PLAYER:
+        gap_ahead, gap_behind = -DATA.MAX_SECONDS, DATA.MAX_SECONDS
+    else:
+        gap_ahead, gap_behind = -GAP_AHEAD[index], LAP_TIME - GAP_AHEAD[index]
+    return SimpleNamespace(
+        index=index, driverName=name, relativeGapAhead=gap_ahead, relativeGapBehind=gap_behind)
+
+
 @pytest.fixture(autouse=True)
 def module_info(monkeypatch):
-    """Relative lists as created by module_relative, sorted by reversed time gap"""
+    """Active vehicle data set"""
     minfo = SimpleNamespace(
-        relative=SimpleNamespace(
-            relativeAhead=sorted(((gap, idx) for idx, gap in GAP_AHEAD.items()), reverse=True),
-            relativeBehind=sorted(((gap - LAP_TIME, idx) for idx, gap in GAP_AHEAD.items()), reverse=True),
-        ),
         vehicles=SimpleNamespace(
-            dataSet=[SimpleNamespace(driverName=name) for name in DRIVERS],
+            activeDataSet=tuple(vehicle(idx, name) for idx, name in enumerate(DRIVERS)),
         ),
     )
     monkeypatch.setattr(watchlist, "minfo", minfo)
@@ -67,37 +73,45 @@ def test_row_count():
 
 def test_exact_match():
     """Exact match ignores case, does not match other names containing it"""
-    assert rows("alice smith, BOB") == [(10.0, 2), (2.0, 1), (0.0, PLAYER)]
+    assert rows("alice smith, BOB") == [(-10.0, 2), (-2.0, 1), (0.0, PLAYER)]
 
 
 def test_partial_match():
     """Partial match matches any name containing watched name"""
-    assert rows("alice", partial=True) == [(2.0, 1), (0.0, PLAYER)]  # nearest of two matches
-    assert rows("alice, carol", partial=True) == [(2.0, 1), (0.0, PLAYER), (-10.0, 3)]
+    assert rows("alice", partial=True) == [(-2.0, 1), (0.0, PLAYER)]  # nearest of two matches
+    assert rows("alice, carol", partial=True) == [(-2.0, 1), (0.0, PLAYER), (10.0, 3)]
 
 
 def test_nearer_side():
     """Each watched driver is shown once, on the side with the smaller time gap"""
-    assert rows("carol, dave") == [(49.0, 4), (0.0, PLAYER), (-49.0, 5)]
+    assert rows("carol, dave") == [(-49.0, 4), (0.0, PLAYER), (49.0, 5)]
 
 
 def test_missing_driver():
     """Watched drivers not on track leave empty rows at the bottom"""
-    assert rows("alice jones, nobody, bob") == [(10.0, 2), (0.0, PLAYER), (-10.0, 3), NA]
+    assert rows("alice jones, nobody, bob") == [(-10.0, 2), (0.0, PLAYER), (10.0, 3), NA]
     assert rows("nobody") == [(0.0, PLAYER), NA]
 
 
 def test_without_player():
     """Player row is left out when show_player is off"""
-    assert rows("alice smith, alice jones", show_player=False) == [(2.0, 1), (-10.0, 3)]
+    assert rows("alice smith, alice jones", show_player=False) == [(-2.0, 1), (10.0, 3)]
     assert rows("nobody", show_player=False) == [NA]
 
 
-def test_empty_relative_slots(module_info):
-    """Unused relative slots (index -1) are never shown"""
-    module_info.relative.relativeAhead.append(NA)
-    module_info.relative.relativeBehind.insert(0, NA)
-    assert rows("bob") == [(10.0, 2), (0.0, PLAYER)]
+def test_vehicle_in_garage(module_info):
+    """Vehicles without a valid time gap (in garage) are never shown"""
+    alice = module_info.vehicles.activeDataSet[1]
+    alice.relativeGapAhead, alice.relativeGapBehind = -DATA.MAX_SECONDS, DATA.MAX_SECONDS
+    assert rows("bob, alice smith") == [(-10.0, 2), (0.0, PLAYER), NA]
+    assert rows("alice smith") == [(0.0, PLAYER), NA]
+    assert rows.present is False
+
+
+def test_player_name_not_matched():
+    """Player is never shown as a watched driver, only as the player row"""
+    assert rows("player") == [(0.0, PLAYER), NA]
+    assert rows.present is False
 
 
 def test_watched_present():

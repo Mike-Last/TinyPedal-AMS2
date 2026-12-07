@@ -109,10 +109,10 @@ class Brake(_reader.Brake, DataAdapter):
 
     def migration(self, index: int | None = None) -> float:
         """Brake migration (percent)"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        max_migration = tele_veh.mMigrationMax
+        data = self.shmm.lmuTeleVeh(index)
+        max_migration = data.mMigrationMax
         if max_migration > 0:
-            return rmnan(1 - tele_veh.mMigration / max_migration) * 2.5
+            return rmnan(1 - data.mMigration / max_migration) * 2.5
         return 0.0
 
     def pressure(self, index: int | None = None, scale: float = 1) -> tuple[float, ...]:
@@ -461,7 +461,7 @@ class Session(_reader.Session, DataAdapter):
         """Rain severity (fraction), range 0.0 - 1.0
 
         Rain in percent:
-            1-10 drizzle, 11-20 light rain, 21-40 rain, 41-60 heavy rain, 61-100 storm
+            1-10=drizzle, 11-20=light rain, 21-40=rain, 41-60=heavy rain, 61-100=storm
 
         Notes:
             - Game API only reports those data with limited accuracy,
@@ -538,14 +538,18 @@ class Session(_reader.Session, DataAdapter):
         return 10
 
     def grip_level(self) -> float:
-        """Track base grip level, convert to fraction 0.0 to 1.0"""
+        """Track base grip level, convert to fraction 0.0 to 1.0
+
+        Grip level in percent:
+            0=green, 50=low, 70=medium, 80=heavy, 100=saturated
+        """
         grip = self.shmm.lmuScorInfo.mTrackGripLevel
         if grip == 1:
-            return 0.3
+            return 0.5
         if grip == 2:
-            return 0.6
+            return 0.7
         if grip == 3:
-            return 0.9
+            return 0.8
         if grip == 4:
             return 1.0
         return 0.0
@@ -568,10 +572,12 @@ class Session(_reader.Session, DataAdapter):
 
     def cut_points(self, index: int | None = None) -> float:
         """Current track limits cut points per penalty"""
-        points = self.shmm.lmuScorInfo.mTrackLimitsStepsPerPoint
-        if points:
-            return self.shmm.lmuTeleVeh(index).mTrackLimitsSteps / points
-        return 0.0
+        max_points = self.shmm.lmuScorInfo.mTrackLimitsStepsPerPoint
+        if max_points:
+            points = self.shmm.lmuTeleVeh(index).mTrackLimitsSteps / max_points
+            if points > 0:
+                return points
+        return self.shmm.lmuResults(index)["cut_points"]
 
     def wind_direction(self) -> float:
         """Wind direction (degrees)"""
@@ -589,58 +595,58 @@ class Switch(_reader.Switch, DataAdapter):
 
     def tc_level(self, index: int | None = None) -> int:
         """TC level"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        if tele_veh.mTCMax:
-            return tele_veh.mTC
+        data = self.shmm.lmuTeleVeh(index)
+        if data.mTCMax:
+            return data.mTC
         return -1
 
     def tc_cut_level(self, index: int | None = None) -> int:
         """TC cut level"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        if tele_veh.mTCCutMax:
-            return tele_veh.mTCCut
+        data = self.shmm.lmuTeleVeh(index)
+        if data.mTCCutMax:
+            return data.mTCCut
         return -1
 
     def tc_slip_level(self, index: int | None = None) -> int:
         """TC slip level"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        if tele_veh.mTCSlipMax:
-            return tele_veh.mTCSlip
+        data = self.shmm.lmuTeleVeh(index)
+        if data.mTCSlipMax:
+            return data.mTCSlip
         return -1
 
     def abs_level(self, index: int | None = None) -> int:
         """ABS level"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        if tele_veh.mABSMax:
-            return tele_veh.mABS
+        data = self.shmm.lmuTeleVeh(index)
+        if data.mABSMax:
+            return data.mABS
         return -1
 
     def motor_map_level(self, index: int | None = None) -> int:
         """Motor or engine map level"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        if tele_veh.mMotorMapMax:
-            return tele_veh.mMotorMap
+        data = self.shmm.lmuTeleVeh(index)
+        if data.mMotorMapMax:
+            return data.mMotorMap
         return -1
 
     def brake_migration_level(self, index: int | None = None) -> int:
         """Brake migration level"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        if tele_veh.mMigrationMax:
-            return tele_veh.mMigration
+        data = self.shmm.lmuTeleVeh(index)
+        if data.mMigrationMax:
+            return data.mMigration
         return -1
 
     def front_arb_level(self, index: int | None = None) -> int:
         """Front anti-roll bar level"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        if tele_veh.mFrontAntiSwayMax:
-            return tele_veh.mFrontAntiSway
+        data = self.shmm.lmuTeleVeh(index)
+        if data.mFrontAntiSwayMax:
+            return data.mFrontAntiSway
         return -1
 
     def rear_arb_level(self, index: int | None = None) -> int:
         """Rear anti-roll bar level"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        if tele_veh.mRearAntiSwayMax:
-            return tele_veh.mRearAntiSway
+        data = self.shmm.lmuTeleVeh(index)
+        if data.mRearAntiSwayMax:
+            return data.mRearAntiSway
         return -1
 
     def wipers(self, index: int | None = None) -> int:
@@ -674,12 +680,12 @@ class Switch(_reader.Switch, DataAdapter):
 
     def drs_status(self, index: int | None = None) -> int:
         """DRS status, 0 not_available, 1 available, 2 allowed(not activated), 3 activated"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        status = tele_veh.mRearFlapLegalStatus
+        data = self.shmm.lmuTeleVeh(index)
+        status = data.mRearFlapLegalStatus
         if status == 1:
             return 1  # available
         if status == 2:
-            if tele_veh.mRearFlapActivated:
+            if data.mRearFlapActivated:
                 return 3  # activated
             return 2  # allowed
         return 0  # not_available
@@ -704,8 +710,8 @@ class Timing(_reader.Timing, DataAdapter):
 
     def current_laptime(self, index: int | None = None) -> float:
         """Current lap time (seconds)"""
-        tele_veh = self.shmm.lmuTeleVeh(index)
-        laptime = rmnan(tele_veh.mElapsedTime - tele_veh.mLapStartET)
+        data = self.shmm.lmuTeleVeh(index)
+        laptime = rmnan(data.mElapsedTime - data.mLapStartET)
         if laptime < 0:
             return 0.0
         return laptime
@@ -741,8 +747,11 @@ class Timing(_reader.Timing, DataAdapter):
         ))
 
     def estimated_laptime(self, index: int | None = None) -> float:
-        """Estimated lap time (seconds)"""
-        return rmnan(self.shmm.lmuScorVeh(index).mEstimatedLapTime)
+        """Estimated lap time (seconds), default to 120.0 if zero"""
+        laptime = self.shmm.lmuScorVeh(index).mEstimatedLapTime
+        if laptime > 0:
+            return laptime
+        return 120.0
 
     def estimated_time_into(self, index: int | None = None) -> float:
         """Estimated time into lap (seconds)"""
@@ -997,15 +1006,35 @@ class Vehicle(_reader.Vehicle, DataAdapter):
     def in_paddock(self, index: int | None = None) -> int:
         """Is in paddock (either pit lane or garage), 0 = on track, 1 = pit lane, 2 = garage"""
         state = self.shmm.lmuScorVeh(index)
-        return 2 if state.mInGarageStall else state.mInPits
+        if state.mInGarageStall:
+            return 2
+        if state.mInPits:
+            return 1
+        return 0
 
-    def number_pitstops(self, index: int | None = None, penalty: int = 0) -> int:
+    def number_pitstops(self, index: int | None = None) -> int:
         """Number of pit stops"""
-        return -penalty if penalty else self.shmm.lmuScorVeh(index).mNumPitstops
+        return self.shmm.lmuScorVeh(index).mNumPitstops
 
     def number_penalties(self, index: int | None = None) -> int:
         """Number of penalties"""
         return self.shmm.lmuScorVeh(index).mNumPenalties
+
+    def penalty_type(self, index: int | None = None) -> int:
+        """Most outstanding penalty type, 0 = no penalty, 1 = drive through, 2 = stop go"""
+        data = self.shmm.lmuResults(index)
+        penalty = data["penalty"]
+        if not penalty:
+            return 0
+        # Reset if data not synced
+        if self.shmm.lmuScorVeh(index).mNumPenalties <= 0:
+            data["penalty"] = ""
+            return 0
+        # Stop go
+        if "S" in penalty:
+            return 2
+        # Drive through
+        return 1
 
     def pit_request(self, index: int | None = None) -> bool:
         """Is requested pit, 0 = none, 1 = request, 2 = entering, 3 = stopped, 4 = exiting"""

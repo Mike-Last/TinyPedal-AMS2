@@ -63,21 +63,24 @@ class Realtime(relative.Realtime):
     def relative_list(self, player_idx: int):
         """Relative rows of watched drivers only, in track order, empty rows last
 
-        Every opponent is in both relative lists (time gap ahead and behind on track),
+        Every opponent has a time gap ahead (negative) and behind (positive) on track,
         keep each watched driver on the side with the smaller gap, as Relative does.
+        Vehicles in the garage carry no valid gap (-/+ MAX_SECONDS) and are left out.
         """
-        dataset = minfo.vehicles.dataSet
-        gap_behind = {
-            index: -time_gap
-            for time_gap, index in minfo.relative.relativeBehind
-            if index >= 0 and self.is_watched(dataset[index].driverName)
-        }
-        self.watched_present = bool(gap_behind)
-        watched = [
-            (time_gap, index) if time_gap <= gap_behind[index] else (-gap_behind[index], index)
-            for time_gap, index in minfo.relative.relativeAhead
-            if index in gap_behind
-        ]
+        max_time = DATA.MAX_SECONDS
+        watched = []
+        for data in minfo.vehicles.activeDataSet:
+            gap_ahead = data.relativeGapAhead
+            gap_behind = data.relativeGapBehind
+            if (
+                data.index == player_idx
+                or gap_ahead <= -max_time
+                or gap_behind >= max_time
+                or not self.is_watched(data.driverName)
+            ):
+                continue
+            watched.append((gap_ahead if -gap_ahead <= gap_behind else gap_behind, data.index))
+        self.watched_present = bool(watched)
         # Keep the nearest drivers when more match than rows (partial match)
         max_watched = self.veh_range - self.show_player
         if len(watched) > max_watched:
@@ -86,7 +89,7 @@ class Realtime(relative.Realtime):
         if self.show_player:
             watched.append((0.0, player_idx))
         # Same order as relative: ahead furthest first, player, behind nearest first
-        watched.sort(reverse=True)
+        watched.sort()
         watched.extend([DATA.RELATIVE_NA] * (self.veh_range - len(watched)))
         return watched
 
