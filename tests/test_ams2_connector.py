@@ -553,7 +553,7 @@ def test_reader_values():
 
 
 def test_last_sector_times():
-    """Sector times work across multiple laps, cleared S3, invalid laps & opponents"""
+    """Sector times work across multiple laps, invalid laps, opponents & tracker lag"""
     info = AMS2Info()
     data = AMS2SharedMemory()
     info._sync.player_data = data
@@ -582,15 +582,15 @@ def test_last_sector_times():
     tracker.update(data, 65.0)
     assert abs(timing.last_sector() - 35.0) < 1e-5
 
-    # Cross finish into Lap 2 (S1), game clears mCurrentSector*Times to -1
+    # Cross finish into Lap 2 (S1), as logged live from AMS2: S1 restarts as a running timer,
+    # S2 & S3 keep the completed lap's times until those sectors restart
     data.mParticipantInfo[0].mLapsCompleted = 1
     data.mParticipantInfo[0].mCurrentSector = 0
-    data.mCurrentSector1Times[0] = -1.0
-    data.mCurrentSector2Times[0] = -1.0
-    data.mCurrentSector3Times[0] = -1.0
+    data.mCurrentSector1Times[0] = 0.02
+    data.mCurrentSector3Times[0] = 30.0
     data.mLastLapTimes[0] = 95.0
     tracker.update(data, 95.0)
-    assert abs(timing.last_sector() - 30.0) < 1e-5  # derived S3 = 95 - 30 - 35
+    assert abs(timing.last_sector() - 30.0) < 1e-5
 
     # Lap 2: S1 must still be reported (not zeroed by previous lap total)
     data.mParticipantInfo[0].mCurrentSector = 1
@@ -624,6 +624,38 @@ def test_last_sector_times():
     data.mLastLapTimes[0] = 90.0
     tracker.update(data, 278.0)
     assert timing.last_sector() == 0.0
+
+    # Readers run in other threads, and can see a new lap before tracker.update() does.
+    # Valid Lap 4 after invalid Lap 3 keeps its S3, while the tracker is still on Lap 3
+    data.mParticipantInfo[0].mCurrentSector = 2
+    data.mCurrentSector3Times[0] = 0.5
+    tracker.update(data, 340.0)
+    data.mParticipantInfo[0].mLapsCompleted = 4
+    data.mParticipantInfo[0].mCurrentSector = 0
+    data.mCurrentSector3Times[0] = 31.0
+    data.mLastLapTimes[0] = 92.0
+    assert abs(timing.last_sector() - 31.0) < 1e-5
+    assert timing.last_laptime() == 92.0
+    tracker.update(data, 370.0)
+    assert abs(timing.last_sector() - 31.0) < 1e-5
+    assert timing.last_laptime() == 92.0
+
+    # Invalid Lap 5 after valid Lap 4 never reports S3, before or after the tracker sees it
+    data.mParticipantInfo[0].mCurrentSector = 2
+    data.mLapsInvalidated[0] = True
+    data.mCurrentSector3Times[0] = 0.5
+    tracker.update(data, 430.0)
+    data.mParticipantInfo[0].mLapsCompleted = 5
+    data.mParticipantInfo[0].mCurrentSector = 0
+    data.mLapsInvalidated[0] = False  # cleared on new lap
+    data.mCurrentSector3Times[0] = 25.0
+    data.mLastLapTimes[0] = 88.0
+    assert timing.last_sector() == 0.0
+    assert not timing.is_last_valid()
+    assert timing.last_laptime() == -88.0
+    tracker.update(data, 458.0)
+    assert timing.last_sector() == 0.0
+    assert timing.last_laptime() == -88.0
 
 
 def test_direct_access_close_no_buffer_error(caplog):

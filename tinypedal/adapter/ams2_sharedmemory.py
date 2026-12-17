@@ -179,12 +179,9 @@ class ParticipantTracker:
         "_laps",
         "_pit_mode",
         "_invalidated",
-        "_s1",
-        "_s2",
         "grid",
         "lap_start",
         "last_valid",
-        "last_sector3",
         "pitstops",
     )
 
@@ -195,12 +192,9 @@ class ParticipantTracker:
         self._laps = [-1] * MAX_PARTICIPANTS
         self._pit_mode = [PitMode.NONE] * MAX_PARTICIPANTS
         self._invalidated = [False] * MAX_PARTICIPANTS
-        self._s1 = [0.0] * MAX_PARTICIPANTS
-        self._s2 = [0.0] * MAX_PARTICIPANTS
         self.grid = [0] * MAX_PARTICIPANTS
         self.lap_start = [0.0] * MAX_PARTICIPANTS
         self.last_valid = [True] * MAX_PARTICIPANTS
-        self.last_sector3 = [0.0] * MAX_PARTICIPANTS
         self.pitstops = [0] * MAX_PARTICIPANTS
 
     def reset(self) -> None:
@@ -216,12 +210,9 @@ class ParticipantTracker:
         self._laps[index] = -1
         self._pit_mode[index] = PitMode.NONE
         self._invalidated[index] = False
-        self._s1[index] = 0.0
-        self._s2[index] = 0.0
         self.grid[index] = 0
         self.lap_start[index] = 0.0
         self.last_valid[index] = True
-        self.last_sector3[index] = 0.0
         self.pitstops[index] = 0
 
     def _save_index(self, index: int) -> None:
@@ -232,12 +223,9 @@ class ParticipantTracker:
                 self._laps[index],
                 self._pit_mode[index],
                 self._invalidated[index],
-                self._s1[index],
-                self._s2[index],
                 self.grid[index],
                 self.lap_start[index],
                 self.last_valid[index],
-                self.last_sector3[index],
                 self.pitstops[index],
             )
         self._names[index] = b""
@@ -253,12 +241,9 @@ class ParticipantTracker:
             self._laps[index],
             self._pit_mode[index],
             self._invalidated[index],
-            self._s1[index],
-            self._s2[index],
             self.grid[index],
             self.lap_start[index],
             self.last_valid[index],
-            self.last_sector3[index],
             self.pitstops[index],
         ) = saved
 
@@ -282,15 +267,28 @@ class ParticipantTracker:
             self._load_index(index, participants[index].mName)
         self._total = total
 
+    def is_last_valid(self, index: int, laps_completed: int) -> bool:
+        """Is last completed lap valid, also before update() has seen the lap change
+
+        Readers run in other threads, and can see a new lap in shared memory
+        before update() records it, while last_valid still belongs to the lap before.
+        The invalidated state of the lap just completed is used then instead.
+        update() writes last_valid before _laps, and _invalidated after _laps,
+        so _invalidated is read first here, to never pair an old lap count
+        with the new lap's (cleared) invalidated state.
+        """
+        invalidated = self._invalidated[index]
+        tracked_laps = self._laps[index]
+        if 0 <= tracked_laps < laps_completed:
+            return not invalidated
+        return self.last_valid[index]
+
     def update(self, data: AMS2SharedMemory, elapsed_time: float) -> None:
         """Update participant data"""
         total = min(max(data.mNumParticipants, 0), MAX_PARTICIPANTS)
         participants = data.mParticipantInfo
         pit_modes = data.mPitModes
         invalidated = data.mLapsInvalidated
-        s1_times = data.mCurrentSector1Times
-        s2_times = data.mCurrentSector2Times
-        last_laps = data.mLastLapTimes
         self._sync_names(participants, total)
         # Record grid position before race starts
         pre_race = data.mSessionState == SessionState.FORMATION_LAP or (
@@ -300,32 +298,12 @@ class ParticipantTracker:
         for index in range(total):
             if pre_race:
                 self.grid[index] = participants[index].mRacePosition
-            # Record S1/S2 while in S2/S3 to derive S3 if AMS2 clears sector times on lap change
-            sector = participants[index].mCurrentSector
-            if sector >= 1 and s1_times[index] > 0:
-                self._s1[index] = s1_times[index]
-            if sector >= 2 and s2_times[index] > 0:
-                self._s2[index] = s2_times[index]
-            # Lap start time, last lap valid state & fallback S3 time
+            # Lap start time & last lap valid state
             laps = participants[index].mLapsCompleted
             if self._laps[index] != laps:
                 if 0 <= self._laps[index] < laps:
                     self.lap_start[index] = elapsed_time
                     self.last_valid[index] = not self._invalidated[index]
-                    last_lap = last_laps[index]
-                    if (
-                        self.last_valid[index]
-                        and last_lap > 0
-                        and self._s1[index] > 0
-                        and self._s2[index] > 0
-                    ):
-                        self.last_sector3[index] = max(
-                            last_lap - self._s1[index] - self._s2[index], 0.0
-                        )
-                    else:
-                        self.last_sector3[index] = 0.0
-                    self._s1[index] = 0.0
-                    self._s2[index] = 0.0
                 self._laps[index] = laps
             self._invalidated[index] = invalidated[index]
             # Pit stops

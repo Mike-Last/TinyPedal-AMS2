@@ -667,7 +667,10 @@ class Timing(_reader.Timing, DataAdapter):
 
     def is_last_valid(self, index: int | None = None) -> bool:
         """Is last lap time valid"""
-        return self.shmm.ams2Tracker.last_valid[self.index_of(index)]
+        idx = self.index_of(index)
+        return self.shmm.ams2Tracker.is_last_valid(
+            idx, self.shmm.ams2Data.mParticipantInfo[idx].mLapsCompleted
+        )
 
     def current_laptime(self, index: int | None = None) -> float:
         """Current lap time (seconds)"""
@@ -695,9 +698,8 @@ class Timing(_reader.Timing, DataAdapter):
 
     def last_laptime(self, index: int | None = None) -> float:
         """Last lap time (seconds), positive=valid, negative=invalid"""
-        index = self.index_of(index)
-        last = max(rmnan(self.shmm.ams2Data.mLastLapTimes[index]), 0.0)
-        if self.shmm.ams2Tracker.last_valid[index]:
+        last = max(rmnan(self.shmm.ams2Data.mLastLapTimes[self.index_of(index)]), 0.0)
+        if self.is_last_valid(index):
             return last
         return -last
 
@@ -769,15 +771,13 @@ class Timing(_reader.Timing, DataAdapter):
             if sec <= 0 and self.is_player_index(index):
                 sec = data.mCurrentSector2Time
             return rmnan(sec) if sec > 0 else 0.0
-        if sector == 0:  # in S1, last sector is S3
-            if not self.shmm.ams2Tracker.last_valid[idx]:
+        if sector == 0:  # in S1, last sector is S3 (kept until S3 starts again)
+            if not self.is_last_valid(index):
                 return 0.0
             sec = data.mCurrentSector3Times[idx]
             if sec <= 0 and self.is_player_index(index):
                 sec = data.mCurrentSector3Time
-            if sec > 0:
-                return rmnan(sec)
-            return rmnan(self.shmm.ams2Tracker.last_sector3[idx])
+            return rmnan(sec) if sec > 0 else 0.0
         return 0.0
 
 
