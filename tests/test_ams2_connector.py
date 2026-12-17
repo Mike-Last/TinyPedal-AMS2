@@ -155,8 +155,8 @@ def test_session_check_main_menu():
         check.check_game_state(state)
     assert check.is_reset(data, 0)
     assert not check.is_reset(data, 0)  # only once
-    # Replay watched from the main menu, or game closed and started again
-    for left_state in (GameState.FRONT_END_REPLAY, GameState.EXITED):
+    # Replay watched from the main menu, session restart, or game closed and started again
+    for left_state in (GameState.FRONT_END_REPLAY, GameState.INGAME_RESTARTING, GameState.EXITED):
         check.check_game_state(left_state)
         check.check_game_state(GameState.INGAME_PLAYING)
         assert check.is_reset(data, 0)
@@ -457,6 +457,7 @@ def test_reader_values():
     data.mLastOpponentCollisionMagnitude = 4.0
     damage.update(data, 0, 20.0)
     assert vehicle.impact_time() == 20.0
+    assert vehicle.impact_time(1) == 0.0  # player only
     assert vehicle.impact_position(1) == (0.0, 0.0)  # player only
 
     # Finished state only counts in race, AMS2 also reports it in qualifying
@@ -488,6 +489,129 @@ def test_reader_values():
     # Track limits surfaces count as off road
     data.mTerrain[:] = (0, 47, 49, 46)
     assert wheel.offroad() == 3
+
+    # Session remaining time does not divide by 1000 when mSessionDuration is unset (0)
+    data.mSessionDuration = 0.0
+    data.mEventTimeRemaining = 600.0
+    assert session.remaining() == 600.0
+    data.mSessionDuration = 10.0
+    data.mEventTimeRemaining = 600.0
+    assert session.remaining() == 600.0
+    data.mEventTimeRemaining = 600000.0
+    assert abs(session.remaining() - 600.0) < 1e-6
+
+    # Finish type: unlimited session (duration=0, laps=0) is time-based, not laps-only
+    data.mSessionDuration = 0.0
+    data.mLapsInEvent = 0
+    assert session.finish_type() == 0
+    data.mLapsInEvent = 15
+    assert session.finish_type() == 1
+    data.mSessionDuration = 30.0
+    assert session.finish_type() == 0
+
+    # Formation lap counts as pre_race even if mRaceState is RACING
+    data.mSessionState = SessionState.FORMATION_LAP
+    data.mRaceState = RaceState.RACING
+    assert session.pre_race()
+    assert not session.green_flag()
+    data.mSessionState = SessionState.RACE
+    assert not session.pre_race()
+    assert session.green_flag()
+
+    # Estimated laptime defaults to 120.0 when track length is 0
+    timing = ams2_reader.Timing(info)
+    data.mTrackLength = 0.0
+    assert timing.estimated_laptime() == 120.0
+
+    # Tyre pressure stays in kPa even for low-pressure or flat tyres
+    tyre = ams2_reader.Tyre(info)
+    data.mAirPressure[:] = (65.0, 5.0, 170.0, 0.0)
+    assert tyre.pressure() == (65.0, 5.0, 170.0, 0.0)
+
+
+def test_last_sector_times():
+    """Sector times work across multiple laps, cleared S3, invalid laps & opponents"""
+    info = AMS2Info()
+    data = AMS2SharedMemory()
+    info._sync.player_data = data
+    info._sync.player_index = 0
+    set_participants(data, "Alice", "Bob")
+    tracker = info._sync.tracker
+    timing = ams2_reader.Timing(info)
+
+    # Start Lap 1 (S1)
+    data.mParticipantInfo[0].mLapsCompleted = 0
+    data.mParticipantInfo[0].mCurrentSector = 0
+    data.mParticipantInfo[1].mCurrentSector = 1
+    data.mCurrentSector1Times[1] = 31.25
+    tracker.update(data, 0.0)
+    assert timing.last_sector(0) == 0.0
+    assert abs(timing.last_sector(1) - 31.25) < 1e-5  # opponent S1
+
+    # Lap 1: S1 -> S2 -> S3
+    data.mParticipantInfo[0].mCurrentSector = 1
+    data.mCurrentSector1Times[0] = 30.0
+    tracker.update(data, 30.0)
+    assert abs(timing.last_sector() - 30.0) < 1e-5
+
+    data.mParticipantInfo[0].mCurrentSector = 2
+    data.mCurrentSector2Times[0] = 35.0
+    tracker.update(data, 65.0)
+    assert abs(timing.last_sector() - 35.0) < 1e-5
+
+    # Cross finish into Lap 2 (S1), game clears mCurrentSector*Times to -1
+    data.mParticipantInfo[0].mLapsCompleted = 1
+    data.mParticipantInfo[0].mCurrentSector = 0
+    data.mCurrentSector1Times[0] = -1.0
+    data.mCurrentSector2Times[0] = -1.0
+    data.mCurrentSector3Times[0] = -1.0
+    data.mLastLapTimes[0] = 95.0
+    tracker.update(data, 95.0)
+    assert abs(timing.last_sector() - 30.0) < 1e-5  # derived S3 = 95 - 30 - 35
+
+    # Lap 2: S1 must still be reported (not zeroed by previous lap total)
+    data.mParticipantInfo[0].mCurrentSector = 1
+    data.mCurrentSector1Times[0] = 29.5
+    tracker.update(data, 124.5)
+    assert abs(timing.last_sector() - 29.5) < 1e-5
+
+    data.mParticipantInfo[0].mCurrentSector = 2
+    data.mCurrentSector2Times[0] = 34.5
+    tracker.update(data, 159.0)
+    assert abs(timing.last_sector() - 34.5) < 1e-5
+
+    # Cross finish into Lap 3 with explicit mCurrentSector3Times
+    data.mParticipantInfo[0].mLapsCompleted = 2
+    data.mParticipantInfo[0].mCurrentSector = 0
+    data.mCurrentSector3Times[0] = 29.0
+    data.mLastLapTimes[0] = 93.0
+    tracker.update(data, 188.0)
+    assert abs(timing.last_sector() - 29.0) < 1e-5
+
+    # Lap 3 invalidated: S2 and S3 must return 0.0 even after new lap clears mLapsInvalidated
+    data.mLapsInvalidated[0] = True
+    data.mParticipantInfo[0].mCurrentSector = 1
+    data.mCurrentSector1Times[0] = 28.0
+    tracker.update(data, 216.0)
+    assert timing.last_sector() == 0.0
+    data.mParticipantInfo[0].mLapsCompleted = 3
+    data.mParticipantInfo[0].mCurrentSector = 0
+    data.mLapsInvalidated[0] = False  # cleared on new lap
+    data.mCurrentSector3Times[0] = 29.5
+    data.mLastLapTimes[0] = 90.0
+    tracker.update(data, 278.0)
+    assert timing.last_sector() == 0.0
+
+
+def test_direct_access_close_no_buffer_error(caplog):
+    """Closing direct-access mmap must not leave exported buffer references"""
+    info = AMS2Info()
+    info.setMode(1)
+    with caplog.at_level(logging.ERROR, logger="tinypedal.adapter.ams2_sharedmemory"):
+        info.start()
+        sleep(0.05)
+        info.stop()
+    assert not caplog.records
 
 
 def test_api():

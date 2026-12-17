@@ -74,27 +74,6 @@ def ams2_sky_type(raininess: float) -> int:
     return 10  # 10 Overcast & Storm
 
 
-def ams2_tyre_pressure_kpa(data) -> tuple[float, ...]:
-    """Convert AMS2 tyre air pressure to kPa
-
-    Unit is documented as PSI, auto detect unit by value range to avoid conversion error:
-    bar (< 6), psi (< 70), otherwise kPa.
-    """
-    max_pressure = max(data)
-    if max_pressure < 6:
-        scale = 100.0
-    elif max_pressure < 70:
-        scale = 6.89475729
-    else:
-        scale = 1.0
-    return (
-        rmnan(data[0] * scale),
-        rmnan(data[1] * scale),
-        rmnan(data[2] * scale),
-        rmnan(data[3] * scale),
-    )
-
-
 class DataAdapter:
     """Read & sort data into groups"""
 
@@ -460,7 +439,7 @@ class Session(_reader.Session, DataAdapter):
         if seconds <= 0:
             return 0.0
         # Documented as milliseconds but observed as seconds, convert only if out of range
-        if seconds > data.mSessionDuration * 60 + 60:
+        if data.mSessionDuration > 0 and seconds > data.mSessionDuration * 60 + 60:
             seconds *= 0.001
         return rmnan(seconds)
 
@@ -480,7 +459,7 @@ class Session(_reader.Session, DataAdapter):
     def finish_type(self, as_lap: bool | None = None) -> int:
         """Race finish type, 0 = time, 1 = laps only, 2 = laps & time"""
         data = self.shmm.ams2Data
-        if data.mSessionDuration <= 0:
+        if data.mSessionDuration <= 0 and data.mLapsInEvent > 0:
             return 1  # laps only
         return 0  # time only (plus mSessionAdditionalLaps after time expired)
 
@@ -502,12 +481,18 @@ class Session(_reader.Session, DataAdapter):
     def pre_race(self) -> bool:
         """Before race starts (green flag)"""
         data = self.shmm.ams2Data
-        return self.in_race() and data.mRaceState <= RaceState.NOT_STARTED
+        return data.mSessionState == SessionState.FORMATION_LAP or (
+            data.mSessionState == SessionState.RACE
+            and data.mRaceState <= RaceState.NOT_STARTED
+        )
 
     def green_flag(self) -> bool:
         """Green flag (race starts)"""
         data = self.shmm.ams2Data
-        return self.in_race() and data.mRaceState >= RaceState.RACING
+        return (
+            data.mSessionState == SessionState.RACE
+            and data.mRaceState >= RaceState.RACING
+        )
 
     def blue_flag(self, index: int | None = None) -> bool:
         """Is under blue flag"""
@@ -721,7 +706,7 @@ class Timing(_reader.Timing, DataAdapter):
         ))
 
     def estimated_laptime(self, index: int | None = None) -> float:
-        """Estimated lap time (seconds)
+        """Estimated lap time (seconds), default to 120.0 if zero
 
         Use player reference lap time for all vehicles,
         so that relative time gaps share same time scale.
@@ -733,7 +718,10 @@ class Timing(_reader.Timing, DataAdapter):
         ))
         if 0 < init_time < DATA.MAX_SECONDS:
             return init_time
-        return rmnan(self.shmm.ams2Data.mTrackLength / 40)
+        laptime = rmnan(self.shmm.ams2Data.mTrackLength / 40)
+        if laptime > 0:
+            return laptime
+        return 120.0
 
     def estimated_time_into(self, index: int | None = None) -> float:
         """Estimated time into lap (seconds)"""
@@ -746,7 +734,33 @@ class Timing(_reader.Timing, DataAdapter):
 
     def last_sector(self, index: int | None = None) -> float:
         """Last sector time (seconds)"""
-        return self.shmm.ams2LastSectorTime.last
+        idx = self.index_of(index)
+        data = self.shmm.ams2Data
+        sector = data.mParticipantInfo[idx].mCurrentSector
+        if sector == 1:  # in S2, last sector is S1
+            if data.mLapsInvalidated[idx]:
+                return 0.0
+            sec = data.mCurrentSector1Times[idx]
+            if sec <= 0 and self.is_player_index(index):
+                sec = data.mCurrentSector1Time
+            return rmnan(sec) if sec > 0 else 0.0
+        if sector == 2:  # in S3, last sector is S2
+            if data.mLapsInvalidated[idx]:
+                return 0.0
+            sec = data.mCurrentSector2Times[idx]
+            if sec <= 0 and self.is_player_index(index):
+                sec = data.mCurrentSector2Time
+            return rmnan(sec) if sec > 0 else 0.0
+        if sector == 0:  # in S1, last sector is S3
+            if not self.shmm.ams2Tracker.last_valid[idx]:
+                return 0.0
+            sec = data.mCurrentSector3Times[idx]
+            if sec <= 0 and self.is_player_index(index):
+                sec = data.mCurrentSector3Time
+            if sec > 0:
+                return rmnan(sec)
+            return rmnan(self.shmm.ams2Tracker.last_sector3[idx])
+        return 0.0
 
 
 class Tyre(_reader.Tyre, DataAdapter):
@@ -823,8 +837,14 @@ class Tyre(_reader.Tyre, DataAdapter):
         )
 
     def pressure(self, index: int | None = None) -> tuple[float, ...]:
-        """Tyre pressure (kPa)"""
-        return ams2_tyre_pressure_kpa(self.shmm.ams2Data.mAirPressure)
+        """Tyre pressure (kPa), header says PSI but AMS2 reports kPa"""
+        data = self.shmm.ams2Data.mAirPressure
+        return (
+            rmnan(data[0]),
+            rmnan(data[1]),
+            rmnan(data[2]),
+            rmnan(data[3]),
+        )
 
     def load(self, index: int | None = None) -> tuple[float, ...]:
         """Tyre load (Newtons)"""
@@ -948,9 +968,9 @@ class Vehicle(_reader.Vehicle, DataAdapter):
             return 2
         return int(self.in_pits(index))
 
-    def number_pitstops(self, index: int | None = None, penalty: int = 0) -> int:
+    def number_pitstops(self, index: int | None = None) -> int:
         """Number of pit stops"""
-        return -penalty if penalty else self.shmm.ams2Tracker.pitstops[self.index_of(index)]
+        return self.shmm.ams2Tracker.pitstops[self.index_of(index)]
 
     def number_penalties(self, index: int | None = None) -> int:
         """Number of penalties"""
@@ -1080,6 +1100,8 @@ class Vehicle(_reader.Vehicle, DataAdapter):
 
     def impact_time(self, index: int | None = None) -> float:
         """Last impact time stamp (seconds), estimated from damage changes & opponent collisions"""
+        if not self.is_player_index(index):
+            return 0.0
         return self.shmm.ams2Damage.timestamp
 
     def impact_position(self, index: int | None = None) -> tuple[float, float]:

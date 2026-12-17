@@ -32,7 +32,6 @@ from math import hypot
 from time import monotonic
 
 from ..calculation import rotate_coordinate
-from ..process.timing import LastSectorTime
 from ..validator import infnan_to_zero as rmnan
 from .ams2_data import (
     AMS2Constants,
@@ -54,10 +53,11 @@ GAME_STATE_RUNNING = frozenset((
     GameState.INGAME_PAUSED,
     GameState.INGAME_INMENU_TIME_TICKING,
 ))
-# Game states where the session has ended (main menu, menu replay, game closed)
+# Game states where the session ended or restarted (main menu, menu replay, restart, game closed)
 GAME_STATE_LEFT_SESSION = frozenset((
     GameState.EXITED,
     GameState.FRONT_END,
+    GameState.INGAME_RESTARTING,
     GameState.FRONT_END_REPLAY,
 ))
 # Body parts of damage severity, direction in vehicle frame (+x right, +y behind)
@@ -179,9 +179,12 @@ class ParticipantTracker:
         "_laps",
         "_pit_mode",
         "_invalidated",
+        "_s1",
+        "_s2",
         "grid",
         "lap_start",
         "last_valid",
+        "last_sector3",
         "pitstops",
     )
 
@@ -192,9 +195,12 @@ class ParticipantTracker:
         self._laps = [-1] * MAX_PARTICIPANTS
         self._pit_mode = [PitMode.NONE] * MAX_PARTICIPANTS
         self._invalidated = [False] * MAX_PARTICIPANTS
+        self._s1 = [0.0] * MAX_PARTICIPANTS
+        self._s2 = [0.0] * MAX_PARTICIPANTS
         self.grid = [0] * MAX_PARTICIPANTS
         self.lap_start = [0.0] * MAX_PARTICIPANTS
         self.last_valid = [True] * MAX_PARTICIPANTS
+        self.last_sector3 = [0.0] * MAX_PARTICIPANTS
         self.pitstops = [0] * MAX_PARTICIPANTS
 
     def reset(self) -> None:
@@ -210,9 +216,12 @@ class ParticipantTracker:
         self._laps[index] = -1
         self._pit_mode[index] = PitMode.NONE
         self._invalidated[index] = False
+        self._s1[index] = 0.0
+        self._s2[index] = 0.0
         self.grid[index] = 0
         self.lap_start[index] = 0.0
         self.last_valid[index] = True
+        self.last_sector3[index] = 0.0
         self.pitstops[index] = 0
 
     def _save_index(self, index: int) -> None:
@@ -223,9 +232,12 @@ class ParticipantTracker:
                 self._laps[index],
                 self._pit_mode[index],
                 self._invalidated[index],
+                self._s1[index],
+                self._s2[index],
                 self.grid[index],
                 self.lap_start[index],
                 self.last_valid[index],
+                self.last_sector3[index],
                 self.pitstops[index],
             )
         self._names[index] = b""
@@ -241,9 +253,12 @@ class ParticipantTracker:
             self._laps[index],
             self._pit_mode[index],
             self._invalidated[index],
+            self._s1[index],
+            self._s2[index],
             self.grid[index],
             self.lap_start[index],
             self.last_valid[index],
+            self.last_sector3[index],
             self.pitstops[index],
         ) = saved
 
@@ -273,6 +288,9 @@ class ParticipantTracker:
         participants = data.mParticipantInfo
         pit_modes = data.mPitModes
         invalidated = data.mLapsInvalidated
+        s1_times = data.mCurrentSector1Times
+        s2_times = data.mCurrentSector2Times
+        last_laps = data.mLastLapTimes
         self._sync_names(participants, total)
         # Record grid position before race starts
         pre_race = data.mSessionState == SessionState.FORMATION_LAP or (
@@ -282,12 +300,32 @@ class ParticipantTracker:
         for index in range(total):
             if pre_race:
                 self.grid[index] = participants[index].mRacePosition
-            # Lap start time & last lap valid state
+            # Record S1/S2 while in S2/S3 to derive S3 if AMS2 clears sector times on lap change
+            sector = participants[index].mCurrentSector
+            if sector >= 1 and s1_times[index] > 0:
+                self._s1[index] = s1_times[index]
+            if sector >= 2 and s2_times[index] > 0:
+                self._s2[index] = s2_times[index]
+            # Lap start time, last lap valid state & fallback S3 time
             laps = participants[index].mLapsCompleted
             if self._laps[index] != laps:
                 if 0 <= self._laps[index] < laps:
                     self.lap_start[index] = elapsed_time
                     self.last_valid[index] = not self._invalidated[index]
+                    last_lap = last_laps[index]
+                    if (
+                        self.last_valid[index]
+                        and last_lap > 0
+                        and self._s1[index] > 0
+                        and self._s2[index] > 0
+                    ):
+                        self.last_sector3[index] = max(
+                            last_lap - self._s1[index] - self._s2[index], 0.0
+                        )
+                    else:
+                        self.last_sector3[index] = 0.0
+                    self._s1[index] = 0.0
+                    self._s2[index] = 0.0
                 self._laps[index] = laps
             self._invalidated[index] = invalidated[index]
             # Pit stops
@@ -596,7 +634,8 @@ class SyncData:
             self._event.set()
             self._updating = False
             self._update_thread.join()
-            # Make final copy before close, otherwise mmap won't close if using direct access
+            # Release mmap buffer reference before closing, otherwise direct access raises BufferError
+            self.player_data = AMS2SharedMemory()
             self.dataset.close()
             self.player_data = self.dataset.data
         else:
@@ -701,7 +740,6 @@ class AMS2Info:
         "_mmap_prefix",
         "_state_override",
         "_active_state",
-        "_last_sector_time",
     )
 
     def __init__(self) -> None:
@@ -710,7 +748,6 @@ class AMS2Info:
         self._mmap_prefix = ""
         self._state_override = False
         self._active_state = False
-        self._last_sector_time = LastSectorTime()
 
     def __del__(self):
         logger.info("sharedmemory: GC: AMS2Info")
@@ -753,24 +790,6 @@ class AMS2Info:
     def setPlayerIndex(self, index: int = INVALID_INDEX) -> None:
         """Manual override player index"""
         self._sync.override_index = min(max(index, INVALID_INDEX), MAX_PARTICIPANTS - 1)
-
-    @property
-    def ams2LastSectorTime(self) -> LastSectorTime:
-        """AMS2 player last sector time"""
-        data = self._sync.player_data
-        sector_index = data.mParticipantInfo[self.playerIndex].mCurrentSector
-        if sector_index == 1:
-            accumulated = data.mCurrentSector1Time
-        elif sector_index == 2:
-            accumulated = data.mCurrentSector1Time + data.mCurrentSector2Time
-        else:
-            accumulated = data.mLastLapTime
-        return self._last_sector_time.update(
-            sector_index,
-            accumulated,
-            data.mLastLapTime,
-            not data.mLapInvalidated,
-        )
 
     @property
     def ams2Damage(self) -> DamageTracker:
