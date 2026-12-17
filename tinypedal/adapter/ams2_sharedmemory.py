@@ -167,6 +167,7 @@ class ParticipantTracker:
 
     Attributes:
         grid: starting grid position, 0 = not recorded.
+        lap_offset: extra lap count from uncounted outlaps outside races.
         lap_start: lap start elapsed time (seconds).
         last_valid: last lap valid state.
         pitstops: number of pit stops.
@@ -179,7 +180,9 @@ class ParticipantTracker:
         "_laps",
         "_pit_mode",
         "_invalidated",
+        "_untimed",
         "grid",
+        "lap_offset",
         "lap_start",
         "last_valid",
         "pitstops",
@@ -192,7 +195,9 @@ class ParticipantTracker:
         self._laps = [-1] * MAX_PARTICIPANTS
         self._pit_mode = [PitMode.NONE] * MAX_PARTICIPANTS
         self._invalidated = [False] * MAX_PARTICIPANTS
+        self._untimed = [False] * MAX_PARTICIPANTS
         self.grid = [0] * MAX_PARTICIPANTS
+        self.lap_offset = [0] * MAX_PARTICIPANTS
         self.lap_start = [0.0] * MAX_PARTICIPANTS
         self.last_valid = [True] * MAX_PARTICIPANTS
         self.pitstops = [0] * MAX_PARTICIPANTS
@@ -210,7 +215,9 @@ class ParticipantTracker:
         self._laps[index] = -1
         self._pit_mode[index] = PitMode.NONE
         self._invalidated[index] = False
+        self._untimed[index] = False
         self.grid[index] = 0
+        self.lap_offset[index] = 0
         self.lap_start[index] = 0.0
         self.last_valid[index] = True
         self.pitstops[index] = 0
@@ -223,7 +230,9 @@ class ParticipantTracker:
                 self._laps[index],
                 self._pit_mode[index],
                 self._invalidated[index],
+                self._untimed[index],
                 self.grid[index],
+                self.lap_offset[index],
                 self.lap_start[index],
                 self.last_valid[index],
                 self.pitstops[index],
@@ -241,7 +250,9 @@ class ParticipantTracker:
             self._laps[index],
             self._pit_mode[index],
             self._invalidated[index],
+            self._untimed[index],
             self.grid[index],
+            self.lap_offset[index],
             self.lap_start[index],
             self.last_valid[index],
             self.pitstops[index],
@@ -267,6 +278,10 @@ class ParticipantTracker:
             self._load_index(index, participants[index].mName)
         self._total = total
 
+    def completed_laps(self, index: int, laps_completed: int) -> int:
+        """Completed laps including uncounted outlaps outside races"""
+        return laps_completed + self.lap_offset[index]
+
     def is_last_valid(self, index: int, laps_completed: int) -> bool:
         """Is last completed lap valid, also before update() has seen the lap change
 
@@ -283,13 +298,18 @@ class ParticipantTracker:
             return not invalidated
         return self.last_valid[index]
 
-    def update(self, data: AMS2SharedMemory, elapsed_time: float) -> None:
+    def update(self, data: AMS2SharedMemory, elapsed_time: float, player_index: int = -1) -> None:
         """Update participant data"""
         total = min(max(data.mNumParticipants, 0), MAX_PARTICIPANTS)
         participants = data.mParticipantInfo
         pit_modes = data.mPitModes
         invalidated = data.mLapsInvalidated
+        sector1_times = data.mCurrentSector1Times
+        track_length = rmnan(data.mTrackLength)
+        if player_index < 0:
+            player_index = data.mViewedParticipantIndex
         self._sync_names(participants, total)
+        in_race = data.mSessionState in (SessionState.RACE, SessionState.FORMATION_LAP)
         # Record grid position before race starts
         pre_race = data.mSessionState == SessionState.FORMATION_LAP or (
             data.mSessionState == SessionState.RACE
@@ -300,14 +320,35 @@ class ParticipantTracker:
                 self.grid[index] = participants[index].mRacePosition
             # Lap start time & last lap valid state
             laps = participants[index].mLapsCompleted
+            pit_mode = pit_modes[index]
+            dist = rmnan(participants[index].mCurrentLapDistance)
+            untimed = (
+                data.mCurrentTime < 0
+                if index == player_index
+                else sector1_times[index] < 0
+            )
             if self._laps[index] != laps:
                 if 0 <= self._laps[index] < laps:
                     self.lap_start[index] = elapsed_time
                     self.last_valid[index] = not self._invalidated[index]
                 self._laps[index] = laps
+            elif (
+                # AMS2 keeps mLapsCompleted unchanged when crossing S/F from an outlap
+                # onto a timed lap; count that crossing outside races so lap-based
+                # modules (delta, fuel, wheels, mapping) reset cleanly at S/F.
+                not in_race
+                and self._laps[index] >= 0
+                and self._untimed[index]
+                and not untimed
+                and pit_mode == PitMode.NONE
+                and track_length > 0
+                and 0 <= dist < track_length * 0.5
+            ):
+                self.lap_offset[index] += 1
+                self.lap_start[index] = elapsed_time
             self._invalidated[index] = invalidated[index]
+            self._untimed[index] = untimed
             # Pit stops
-            pit_mode = pit_modes[index]
             if pit_mode == PitMode.IN_PIT and self._pit_mode[index] != PitMode.IN_PIT:
                 self.pitstops[index] += 1
             self._pit_mode[index] = pit_mode
@@ -702,7 +743,7 @@ class SyncData:
             if data.mGameState != GameState.INGAME_PAUSED:
                 self.elapsed_time += delta_time
 
-            self.tracker.update(data, self.elapsed_time)
+            self.tracker.update(data, self.elapsed_time, self.player_index if self.synced else INVALID_INDEX)
             if self.synced:
                 self.damage.update(data, self.player_index, self.elapsed_time)
 

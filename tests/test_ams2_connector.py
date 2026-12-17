@@ -658,6 +658,177 @@ def test_last_sector_times():
     assert timing.last_laptime() == -88.0
 
 
+def test_outlap_transition_and_delta():
+    """Uncounted outlaps outside races increment completed() and arm pit-lap detection"""
+    from tinypedal.calculation import delta_telemetry
+    from tinypedal.constant import DATA
+
+    info = AMS2Info()
+    data = AMS2SharedMemory()
+    info._sync.player_data = data
+    info._sync.player_index = 0
+    set_participants(data, "Alice", "Bob")
+    data.mSessionState = SessionState.PRACTICE
+    data.mTrackLength = 4555.0
+    data.mLastLapTimes[0] = -1.0
+    data.mCurrentSector1Times[0] = -1.0
+    data.mCurrentSector1Times[1] = -1.0
+    tracker = info._sync.tracker
+    lap = ams2_reader.Lap(info)
+    timing = ams2_reader.Timing(info)
+    vehicle = ams2_reader.Vehicle(info)
+
+    # Mirror module_delta.py state machine
+    recording = False
+    is_pit_lap = 0
+    last_lap_number = DATA.MAX_LAPS
+    delta_array_raw = [DATA.DELTA_ZERO]
+    delta_array_last = DATA.DELTA_DEFAULT
+    pos_recorded = 0.0
+    pos_last = 0.0
+
+    def step_delta():
+        nonlocal recording, is_pit_lap, last_lap_number, delta_array_last, pos_recorded, pos_last
+        lap_number = lap.completed()
+        laptime_curr = timing.current_laptime()
+        pos_curr = lap.distance()
+        is_pit_lap |= vehicle.in_pits()
+        if last_lap_number != lap_number and 0 < pos_curr < 200:
+            if not is_pit_lap and last_lap_number < lap_number and len(delta_array_raw) >= 10:
+                delta_array_last = tuple(delta_array_raw)
+            delta_array_raw[:] = DATA.DELTA_DEFAULT
+            pos_last = pos_recorded = pos_curr
+            recording = True
+            is_pit_lap = 0
+            last_lap_number = lap_number
+        if 0 <= pos_curr != pos_last:
+            if recording:
+                delta_pos = pos_curr - pos_recorded
+                if delta_pos > 100:
+                    recording = False
+                    delta_array_raw[:] = DATA.DELTA_DEFAULT
+                elif delta_pos >= 5:
+                    delta_array_raw.append((pos_curr, laptime_curr))
+                    pos_recorded = pos_curr
+            pos_last = pos_curr
+
+    # In garage -> driving out of garage -> driving out of pits (distance held at 0.0)
+    data.mPitModes[0] = PitMode.IN_GARAGE
+    data.mParticipantInfo[0].mCurrentLapDistance = 4549.4
+    data.mCurrentTime = -1.0
+    data.mLapsInvalidated[0] = True
+    tracker.update(data, 1.0, 0)
+    step_delta()
+    assert not timing.is_last_valid()
+
+    data.mPitModes[0] = PitMode.DRIVING_OUT_OF_GARAGE
+    data.mParticipantInfo[0].mCurrentLapDistance = 0.0
+    tracker.update(data, 2.0, 0)
+    assert lap.distance() == 0.001
+    assert lap.completed() == 0  # garage distance wrap must not increment lap_offset
+    step_delta()  # arms on lap 0 while in_pits() is True
+
+    data.mPitModes[0] = PitMode.DRIVING_OUT_OF_PITS
+    tracker.update(data, 2.5, 0)
+    step_delta()  # sets is_pit_lap = 1 before pit mode clears
+    assert is_pit_lap == 1
+
+    # Exit pits onto outlap: mCurrentTime stays -1.0 all lap
+    data.mPitModes[0] = PitMode.NONE
+    for d_pos in range(10, 4551, 50):
+        data.mParticipantInfo[0].mCurrentLapDistance = float(d_pos)
+        tracker.update(data, 3.0 + d_pos * 0.02, 0)
+        step_delta()
+    assert lap.completed() == 0
+    assert is_pit_lap == 1
+
+    # Cross S/F into Hotlap 1: mLapsCompleted stays 0, mCurrentTime starts >= 0
+    data.mParticipantInfo[0].mCurrentLapDistance = 0.8
+    data.mCurrentTime = 0.033
+    data.mCurrentSector1Times[0] = 0.033
+    data.mLapsInvalidated[0] = False
+    tracker.update(data, 120.0, 0)
+    assert lap.completed() == 1
+    assert tracker.lap_start[0] == 120.0
+    step_delta()
+    assert delta_array_last == DATA.DELTA_DEFAULT  # outlap discarded, not saved as deltaLast
+    assert is_pit_lap == 0
+
+    # Drive Hotlap 1 at 50 m/s (real timestamps recorded)
+    for d_pos in range(10, 4551, 50):
+        data.mParticipantInfo[0].mCurrentLapDistance = float(d_pos)
+        data.mCurrentTime = d_pos / 50.0
+        tracker.update(data, 120.0 + d_pos / 50.0, 0)
+        step_delta()
+
+    # Cross S/F into Hotlap 2: mLapsCompleted increments 0 -> 1
+    data.mParticipantInfo[0].mLapsCompleted = 1
+    data.mParticipantInfo[0].mCurrentLapDistance = 0.8
+    data.mCurrentTime = 0.02
+    data.mLastLapTimes[0] = 91.1
+    tracker.update(data, 211.1, 0)
+    assert lap.completed() == 2
+    assert timing.is_last_valid()
+    step_delta()
+    assert len(delta_array_last) > 50
+    # On Hotlap 2 at same 50 m/s pace, delta is ~0.0 (not +current_laptime)
+    assert abs(delta_telemetry(delta_array_last, 2000.0, 40.0)) < 0.01
+
+    # Mid-session return to pits -> outlap -> Hotlap 2b (mLapsCompleted stays 1)
+    data.mPitModes[0] = PitMode.IN_GARAGE
+    data.mParticipantInfo[0].mCurrentLapDistance = 4549.4
+    data.mCurrentTime = -1.0
+    data.mCurrentSector1Times[0] = -1.0
+    data.mLapsInvalidated[0] = True
+    tracker.update(data, 250.0, 0)
+    step_delta()
+
+    data.mPitModes[0] = PitMode.DRIVING_OUT_OF_GARAGE
+    data.mParticipantInfo[0].mCurrentLapDistance = 0.0
+    tracker.update(data, 255.0, 0)
+    assert lap.completed() == 2  # still 2 during pit exit
+
+    data.mPitModes[0] = PitMode.NONE
+    data.mParticipantInfo[0].mCurrentLapDistance = 4550.8
+    tracker.update(data, 360.0, 0)
+    assert lap.completed() == 2
+
+    data.mParticipantInfo[0].mCurrentLapDistance = 0.8
+    data.mCurrentTime = 0.033
+    data.mCurrentSector1Times[0] = 0.033
+    data.mLapsInvalidated[0] = False
+    tracker.update(data, 360.1, 0)
+    assert lap.completed() == 3  # mid-session outlap crossing increments completed()
+
+    # Driver index swap preserves lap_offset
+    set_participants(data, "Bob", "Alice")
+    tracker.update(data, 361.0, 1)
+    assert tracker.lap_offset[0] == 0 and tracker.lap_offset[1] == 2
+
+
+def test_race_start_does_not_add_outlap_offset():
+    """Race start crossing S/F with mLapsCompleted=0 must not add an outlap offset"""
+    info = AMS2Info()
+    data = AMS2SharedMemory()
+    info._sync.player_data = data
+    info._sync.player_index = 0
+    set_participants(data, "Alice")
+    data.mSessionState = SessionState.RACE
+    data.mRaceState = RaceState.NOT_STARTED
+    data.mTrackLength = 4555.0
+    data.mCurrentTime = -1.0
+    data.mParticipantInfo[0].mCurrentLapDistance = 4450.0
+    tracker = info._sync.tracker
+    lap = ams2_reader.Lap(info)
+
+    tracker.update(data, 0.0, 0)
+    data.mRaceState = RaceState.RACING
+    data.mParticipantInfo[0].mCurrentLapDistance = 5.0
+    data.mCurrentTime = 2.0
+    tracker.update(data, 2.0, 0)
+    assert lap.completed() == 0
+
+
 def test_direct_access_close_no_buffer_error(caplog):
     """Closing direct-access mmap must not leave exported buffer references"""
     info = AMS2Info()

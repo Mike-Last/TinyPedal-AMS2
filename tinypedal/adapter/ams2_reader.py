@@ -56,6 +56,10 @@ PIT_PENALTY = frozenset((
     PitSchedule.DRIVE_THROUGH,
     PitSchedule.STOP_GO,
 ))
+PIT_EXIT_MODES = frozenset((
+    PitMode.DRIVING_OUT_OF_GARAGE,
+    PitMode.DRIVING_OUT_OF_PITS,
+))
 
 
 def ams2_sky_type(raininess: float) -> int:
@@ -347,7 +351,10 @@ class Lap(_reader.Lap, DataAdapter):
 
     def completed(self, index: int | None = None) -> int:
         """Total completed laps"""
-        return self.shmm.ams2Data.mParticipantInfo[self.index_of(index)].mLapsCompleted
+        idx = self.index_of(index)
+        return self.shmm.ams2Tracker.completed_laps(
+            idx, self.shmm.ams2Data.mParticipantInfo[idx].mLapsCompleted
+        )
 
     def track_length(self) -> float:
         """Full lap or track length (meters)"""
@@ -355,7 +362,15 @@ class Lap(_reader.Lap, DataAdapter):
 
     def distance(self, index: int | None = None) -> float:
         """Distance into lap (meters)"""
-        return rmnan(self.shmm.ams2Data.mParticipantInfo[self.index_of(index)].mCurrentLapDistance)
+        idx = self.index_of(index)
+        data = self.shmm.ams2Data
+        dist = rmnan(data.mParticipantInfo[idx].mCurrentLapDistance)
+        # AMS2 holds lap distance at 0.0 through pit exit until pit mode clears;
+        # report a tiny positive distance while exiting pits so lap modules arm on
+        # the outlap while in_pits() is still True.
+        if dist == 0 and data.mPitModes[idx] in PIT_EXIT_MODES:
+            return 0.001
+        return dist
 
     def progress(self, index: int | None = None) -> float:
         """Lap progress (fraction), distance into lap"""
@@ -668,8 +683,11 @@ class Timing(_reader.Timing, DataAdapter):
     def is_last_valid(self, index: int | None = None) -> bool:
         """Is last lap time valid"""
         idx = self.index_of(index)
+        data = self.shmm.ams2Data
+        if data.mLastLapTimes[idx] <= 0:
+            return False
         return self.shmm.ams2Tracker.is_last_valid(
-            idx, self.shmm.ams2Data.mParticipantInfo[idx].mLapsCompleted
+            idx, data.mParticipantInfo[idx].mLapsCompleted
         )
 
     def current_laptime(self, index: int | None = None) -> float:
