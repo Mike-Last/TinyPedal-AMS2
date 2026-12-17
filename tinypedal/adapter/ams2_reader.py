@@ -45,7 +45,6 @@ from .ams2_sharedmemory import MAX_PARTICIPANTS, AMS2Info
 
 tostr = bytes_decoder()
 
-TAU = 6.283185307179586
 KELVIN_TO_CELSIUS = -273.15
 PIT_REQUESTED = frozenset((
     PitSchedule.PLAYER_REQUESTED,
@@ -438,8 +437,9 @@ class Session(_reader.Session, DataAdapter):
         seconds = data.mEventTimeRemaining
         if seconds <= 0:
             return 0.0
-        # Documented as milliseconds but observed as seconds, convert only if out of range
-        if data.mSessionDuration > 0 and seconds > data.mSessionDuration * 60 + 60:
+        # Both mSessionDuration and mEventTimeRemaining are observed in seconds
+        # (despite header comments); convert only if out of range as milliseconds
+        if data.mSessionDuration > 0 and seconds > data.mSessionDuration + 60:
             seconds *= 0.001
         return rmnan(seconds)
 
@@ -671,9 +671,27 @@ class Timing(_reader.Timing, DataAdapter):
 
     def current_laptime(self, index: int | None = None) -> float:
         """Current lap time (seconds)"""
+        data = self.shmm.ams2Data
         if self.is_player_index(index):
-            return max(rmnan(self.shmm.ams2Data.mCurrentTime), 0.0)
-        return max(self.shmm.elapsed - self.shmm.ams2Tracker.lap_start[self.index_of(index)], 0.0)
+            return max(rmnan(data.mCurrentTime), 0.0)
+        idx = self.index_of(index)
+        sector = data.mParticipantInfo[idx].mCurrentSector
+        if sector == 0:
+            s1 = data.mCurrentSector1Times[idx]
+            if s1 >= 0:
+                return rmnan(s1)
+        elif sector == 1:
+            s1 = data.mCurrentSector1Times[idx]
+            s2 = data.mCurrentSector2Times[idx]
+            if s1 > 0 and s2 >= 0:
+                return rmnan(s1 + s2)
+        elif sector == 2:
+            s1 = data.mCurrentSector1Times[idx]
+            s2 = data.mCurrentSector2Times[idx]
+            s3 = data.mCurrentSector3Times[idx]
+            if s1 > 0 and s2 > 0 and s3 >= 0:
+                return rmnan(s1 + s2 + s3)
+        return max(self.shmm.elapsed - self.shmm.ams2Tracker.lap_start[idx], 0.0)
 
     def last_laptime(self, index: int | None = None) -> float:
         """Last lap time (seconds), positive=valid, negative=invalid"""
@@ -1143,14 +1161,15 @@ class Wheel(_reader.Wheel, DataAdapter):
     def rotation(self, index: int | None = None) -> tuple[float, ...]:
         """Wheel rotation (radians per second), or angular velocity
 
-        Convert to RF2 sign convention (negative while moving forward).
+        Header says rev/s, but AMS2 reports rad/s directly in rF2 sign convention
+        (negative while moving forward).
         """
         data = self.shmm.ams2Data.mTyreRPS
         return (
-            -abs(rmnan(data[0])) * TAU,
-            -abs(rmnan(data[1])) * TAU,
-            -abs(rmnan(data[2])) * TAU,
-            -abs(rmnan(data[3])) * TAU,
+            rmnan(data[0]),
+            rmnan(data[1]),
+            rmnan(data[2]),
+            rmnan(data[3]),
         )
 
     def ride_height(self, index: int | None = None) -> tuple[float, ...]:

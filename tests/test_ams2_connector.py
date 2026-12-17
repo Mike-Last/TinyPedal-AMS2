@@ -494,9 +494,9 @@ def test_reader_values():
     data.mSessionDuration = 0.0
     data.mEventTimeRemaining = 600.0
     assert session.remaining() == 600.0
-    data.mSessionDuration = 10.0
-    data.mEventTimeRemaining = 600.0
-    assert session.remaining() == 600.0
+    data.mSessionDuration = 900.0  # 15 min in seconds
+    data.mEventTimeRemaining = 323.5
+    assert session.remaining() == 323.5
     data.mEventTimeRemaining = 600000.0
     assert abs(session.remaining() - 600.0) < 1e-6
 
@@ -527,6 +527,29 @@ def test_reader_values():
     tyre = ams2_reader.Tyre(info)
     data.mAirPressure[:] = (65.0, 5.0, 170.0, 0.0)
     assert tyre.pressure() == (65.0, 5.0, 170.0, 0.0)
+
+    # Wheel rotation is already in rad/s with rF2 sign convention (negative forward, positive reverse)
+    data.mTyreRPS[:] = (-126.0, -126.0, -122.0, -122.0)
+    assert wheel.rotation() == (-126.0, -126.0, -122.0, -122.0)
+    data.mTyreRPS[:] = (15.0, 15.0, 15.0, 15.0)
+    assert wheel.rotation() == (15.0, 15.0, 15.0, 15.0)
+
+    # Opponent current laptime sums live sector timers, falling back to tracker if unset
+    info._sync.player_index = 0
+    info._sync.elapsed_time = 200.0
+    info._sync.tracker.lap_start[1] = 150.0
+    data.mParticipantInfo[1].mCurrentSector = 0
+    data.mCurrentSector1Times[1] = 12.5
+    assert timing.current_laptime(1) == 12.5
+    data.mParticipantInfo[1].mCurrentSector = 1
+    data.mCurrentSector1Times[1] = 39.5
+    data.mCurrentSector2Times[1] = 20.5
+    assert timing.current_laptime(1) == 60.0
+    data.mParticipantInfo[1].mCurrentSector = 2
+    data.mCurrentSector3Times[1] = 15.0
+    assert timing.current_laptime(1) == 75.0
+    data.mCurrentSector3Times[1] = -1.0  # unset falls back to tracker
+    assert timing.current_laptime(1) == 50.0
 
 
 def test_last_sector_times():
