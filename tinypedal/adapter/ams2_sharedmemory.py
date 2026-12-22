@@ -71,6 +71,8 @@ BODY_PARTS = len(BODY_PART_DIRECTIONS)
 MAX_PART_SEVERITY = 2.0  # heavy damage, above is detached
 IMPACT_WINDOW = 0.3  # seconds a velocity change or collision stays linked to a damage rise
 MIN_IMPACT_DELTA_SPEED = 0.5  # m/s velocity change between samples, ignores most normal driving
+MIN_IMPACT_ENGINE_DAMAGE = 0.001  # engine damage rise between samples, the constant rise is below 0.000001
+FINISH_ACTIVE_TIME = 3.0  # seconds to stay active after crossing the finish line at the end of a session
 
 
 def platform_mmap(name: str, size: int, prefix: str = "") -> mmap.mmap:
@@ -171,6 +173,10 @@ class ParticipantTracker:
         lap_start: lap start elapsed time (seconds).
         last_valid: last lap valid state.
         pitstops: number of pit stops.
+        timer_end_laps: completed laps of the leader when the timer of a timed race ended,
+            or so far if still running, -1 = unknown.
+        best_laptime: player's best lap time, kept from the last session on the same track
+            until there is a new one, 0 = none.
     """
 
     __slots__ = (
@@ -186,6 +192,9 @@ class ParticipantTracker:
         "lap_start",
         "last_valid",
         "pitstops",
+        "timer_end_laps",
+        "best_laptime",
+        "_track_length",
     )
 
     def __init__(self) -> None:
@@ -201,9 +210,13 @@ class ParticipantTracker:
         self.lap_start = [0.0] * MAX_PARTICIPANTS
         self.last_valid = [True] * MAX_PARTICIPANTS
         self.pitstops = [0] * MAX_PARTICIPANTS
+        self.timer_end_laps = -1
+        self.best_laptime = 0.0
+        self._track_length = 0.0
 
     def reset(self) -> None:
-        """Reset data"""
+        """Reset data of session"""
+        self.timer_end_laps = -1
         self._total = 0
         self._departed.clear()
         for index in range(MAX_PARTICIPANTS):
@@ -315,7 +328,16 @@ class ParticipantTracker:
             data.mSessionState == SessionState.RACE
             and data.mRaceState <= RaceState.NOT_STARTED
         )
+        if self._track_length != track_length:
+            self._track_length = track_length
+            self.best_laptime = 0.0
+        if data.mBestLapTime > 0:
+            self.best_laptime = data.mBestLapTime
+        timer_running = in_race and data.mEventTimeRemaining > 0
         for index in range(total):
+            if timer_running and participants[index].mRacePosition == 1:
+                self.timer_end_laps = participants[index].mLapsCompleted
+            is_first_update = self._laps[index] < 0
             if pre_race:
                 self.grid[index] = participants[index].mRacePosition
             # Lap start time & last lap valid state
@@ -348,8 +370,12 @@ class ParticipantTracker:
                 self.lap_start[index] = elapsed_time
             self._invalidated[index] = invalidated[index]
             self._untimed[index] = untimed
-            # Pit stops
-            if pit_mode == PitMode.IN_PIT and self._pit_mode[index] != PitMode.IN_PIT:
+            # Pit stops, not if already in pit when first seen (such as the safety car)
+            if (
+                pit_mode == PitMode.IN_PIT
+                and self._pit_mode[index] != PitMode.IN_PIT
+                and not is_first_update
+            ):
                 self.pitstops[index] += 1
             self._pit_mode[index] = pit_mode
 
@@ -359,7 +385,9 @@ class DamageTracker:
 
     AMS2 only reports total aero damage, with no impact or location data, so:
         - An impact is a rise in damage, or a new opponent collision
-          (reported even with damage disabled).
+          (reported even with damage disabled). Engine damage also rises all the time
+          at a slow, constant rate (even with damage disabled, at any engine temperature),
+          only a sudden rise is an impact.
         - Impact direction comes from the opponent's position for a collision,
           otherwise from the largest sudden change in velocity shortly before the impact,
           as the car is pushed away from where it was hit.
@@ -379,6 +407,7 @@ class DamageTracker:
         "_player_index",
         "_aero",
         "_damage",
+        "_engine",
         "_velocity",
         "_collision",
         "_direction",
@@ -393,6 +422,7 @@ class DamageTracker:
         self._player_index = INVALID_INDEX
         self._aero = 0.0
         self._damage = 0.0
+        self._engine = 0.0
         self._velocity = (0.0, 0.0)
         self._collision = (INVALID_INDEX, 0.0)
         self._direction = (0.0, 0.0)
@@ -413,7 +443,8 @@ class DamageTracker:
         if not 0 <= player_index < MAX_PARTICIPANTS:
             return
         aero = min(max(rmnan(data.mAeroDamage), 0.0), 1.0)
-        damage = aero + rmnan(data.mEngineDamage) + sum(map(rmnan, data.mSuspensionDamage))
+        damage = aero + sum(map(rmnan, data.mSuspensionDamage))
+        engine = rmnan(data.mEngineDamage)
         velocity = rmnan(data.mWorldVelocity[0]), -rmnan(data.mWorldVelocity[2])
         collision = data.mLastOpponentCollisionIndex, data.mLastOpponentCollisionMagnitude
 
@@ -422,6 +453,7 @@ class DamageTracker:
             self._player_index = player_index
             self._aero = aero
             self._damage = damage
+            self._engine = engine
             self._velocity = velocity
             self._collision = collision
             self._direction_strength = 0.0
@@ -459,12 +491,12 @@ class DamageTracker:
 
         has_direction = self._direction_strength > 0
         # Damage rise
-        if self._damage != damage:
-            if self._damage < damage:
-                self.timestamp = elapsed_time
-                if has_direction:
-                    self.position = self._direction
-            self._damage = damage
+        if self._damage < damage or engine - self._engine > MIN_IMPACT_ENGINE_DAMAGE:
+            self.timestamp = elapsed_time
+            if has_direction:
+                self.position = self._direction
+        self._damage = damage
+        self._engine = engine
 
         # Aero damage rise spreads over body parts facing the impact, drop (repair) scales all parts
         if self._aero < aero:
@@ -710,6 +742,11 @@ class SyncData:
                 update_delay = 0.5
                 self.paused = data_freezed = True
                 self.synced = False
+                # Leaving the session is a reset (as returning to garage in rF2), so that modules
+                # save its data now, and not under the track & vehicle of the next session.
+                # AMS2 keeps the track & vehicle names in the main menu.
+                if data.mGameState in GAME_STATE_LEFT_SESSION:
+                    self.resets += 1
                 logger.info("sharedmemory: UPDATING: paused, game state %s", data.mGameState)
                 continue
 
@@ -845,8 +882,25 @@ class AMS2Info:
         return (
             self._sync.synced
             and not self._sync.paused
-            and data.mGameState == GameState.INGAME_PLAYING
+            and (data.mGameState == GameState.INGAME_PLAYING or self.isJustFinished)
             and data.mMaxRPM > 0
+        )
+
+    @property
+    def isJustFinished(self) -> bool:
+        """Check whether player crossed the finish line at the end of a session moments ago
+
+        AMS2 opens the in-session menu one frame after the finish line. Modules need a few more
+        seconds to validate and save the last lap, and to count the finished race.
+        """
+        data = self._sync.player_data
+        index = self.playerIndex
+        lap_start = self._sync.tracker.lap_start[index]
+        return (
+            data.mGameState == GameState.INGAME_INMENU_TIME_TICKING
+            and data.mRaceStates[index] == RaceState.FINISHED
+            and lap_start > 0
+            and self._sync.elapsed_time - lap_start < FINISH_ACTIVE_TIME
         )
 
     @property

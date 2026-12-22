@@ -13,10 +13,10 @@ feature counts as a placeholder when its method only returns a constant.
 
 | | rF2 | LMU | ACC | AMS2 |
 |---|:-:|:-:|:-:|:-:|
-| Features with data | 147 | 163 | 125 | 126 |
-| Placeholders | 27 | 11 | 49 | 48 |
+| Features with data | 147 | 163 | 125 | 127 |
+| Placeholders | 27 | 11 | 49 | 47 |
 
-AMS2 now has slightly more coverage than ACC: 126 features with data and 48 placeholders. rF2 and LMU get more because
+AMS2 now has slightly more coverage than ACC: 127 features with data and 47 placeholders. rF2 and LMU get more because
 they have a REST API and a richer shared memory plugin. Most AMS2 placeholders are also placeholders for ACC,
 so the widgets that use them already cope with missing data (they show zero or blank, or fall back to a
 widget setting).
@@ -39,7 +39,7 @@ done by `DamageTracker` in `ams2_sharedmemory.py`, which updates with every shar
 
 | Feature | Used by | How | Confidence |
 |---|---|---|---|
-| `brake.wear` | Brake wear widget, wheels module | `mBrakeDamage` (0 to 1 per corner). The module expects remaining thickness in metres and compares it with the thickness at the start, so `(1 - damage) x nominal thickness` gives the right percentage but made-up millimetres. Check in game first that the value goes up with normal brake wear and not only in crashes. | Unverified |
+| `brake.wear` | Brake wear widget, wheels module | `mBrakeDamage` (0 to 1 per corner). The module expects remaining thickness in metres and compares it with the thickness at the start, so `(1 - damage) x nominal thickness` gives the right percentage but made-up millimetres. Check first, with damage turned on, that the value goes up with normal brake wear and not only in crashes: it stayed at 0 in a recorded qualifying and race, but damage was off. | Unverified |
 | `vehicle.is_detached` | Nothing at the moment | True when any wheel's `TYRE_ATTACHED` flag is off. Easy, but no widget reads it. | High, low value |
 
 ## Possible estimates, not recommended
@@ -55,7 +55,7 @@ done by `DamageTracker` in `ams2_sharedmemory.py`, which updates with every shar
 ## Not provided by AMS2
 
 These stay as placeholders: brake compound and migration, exhaust temperature, electric motor RPM, torque,
-temperatures and regeneration, virtual energy, lift and coast, force feedback, safety car position, start
+temperatures and regeneration, virtual energy, lift and coast, force feedback, start
 lights, weather forecast, track grip, time of day and time scale, track limits points, TC cut and slip, brake
 migration and anti-roll bar levels, wipers, auto clutch, tyre load and deflection, camber, toe, suspension
 force, downforce, incidents, team name, repair time and car setup.
@@ -159,7 +159,7 @@ any of these are wanted, a fork-only widget that reads the AMS2 data directly ke
 | `maximum` | ✅ | ✅ | — | ✅ |  |
 | `remaining` | ✅ | ✅ | — | ✅ |  |
 | `sector_index` | ✅ | ✅ | ✅ | ✅ |  |
-| `safety_car_distance` | ✅ | — | — | — |  |
+| `safety_car_distance` | ✅ | — | — | ✅ | AMS2 lists the safety car as a participant |
 | `safety_car_active` | ✅ | — | — | ≈ | full course yellow state |
 
 ### Session
@@ -172,7 +172,7 @@ any of these are wanted, a fork-only widget that reads the AMS2 data directly ke
 | `elapsed` | ✅ | ✅ | ✅ | ✅ |  |
 | `remaining` | ✅ | ✅ | ✅ | ✅ |  |
 | `session_type` | ✅ | ✅ | ✅ | ✅ |  |
-| `finish_type` | ✅ | ✅ | — | ≈ | time vs laps only |
+| `finish_type` | ✅ | ✅ | — | ≈ | time vs laps only, timed races with additional laps are counted in laps |
 | `in_race` | ✅ | ✅ | ✅ | ✅ |  |
 | `private_qualifying` | ✅ | ✅ | — | ✅ |  |
 | `pit_open` | ✅ | ✅ | — | ✅ |  |
@@ -292,7 +292,7 @@ any of these are wanted, a fork-only widget that reads the AMS2 data directly ke
 | `aero_damage` | ✅ | ✅ | — | ✅ |  |
 | `integrity` | ✅ | ✅ | ✅ | ≈ | max(aero, engine damage) |
 | `is_detached` | ✅ | ✅ | — | — |  |
-| `impact_time` | ✅ | ✅ | ✅ | ≈ | from damage rises and opponent contact |
+| `impact_time` | ✅ | ✅ | ✅ | ≈ | from damage rises and opponent contact, not slowly rising engine damage |
 | `impact_position` | ✅ | ✅ | ✅ | ≈ | opponent position, or sudden velocity change |
 | `setup` | ✅ | ✅ | — | — |  |
 
@@ -308,7 +308,7 @@ any of these are wanted, a fork-only widget that reads the AMS2 data directly ke
 | `rotation` | ✅ | ✅ | ✅ | ✅ |  |
 | `ride_height` | ✅ | ✅ | — | ✅ |  |
 | `third_spring_deflection` | ✅ | ✅ | ✅ | ≈ | average of corner travel |
-| `suspension_deflection` | ✅ | ✅ | ✅ | ✅ |  |
+| `suspension_deflection` | ✅ | ✅ | ✅ | ✅ | inverted, zero point is arbitrary |
 | `suspension_force` | ✅ | ✅ | — | — |  |
 | `suspension_damage` | ✅ | ✅ | ✅ | ✅ |  |
 | `position_vertical` | ✅ | ✅ | — | ✅ |  |

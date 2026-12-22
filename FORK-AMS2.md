@@ -73,12 +73,21 @@ The build lands in `dist\TinyPedal` and `-c` wipes that folder first, so do not 
 
 ```
 uv pip install --python .venv pytest
-.venv/Scripts/python -m pytest tests/test_ams2_connector.py tests/test_watchlist.py tests/test_widget_auto_hide.py
+.venv/Scripts/python -m pytest tests/test_ams2_connector.py tests/test_ams2_replay.py tests/test_watchlist.py tests/test_widget_auto_hide.py
 ```
 
 `test_ams2_connector.py` covers the AMS2 data structure, unit conversions, session reset detection, and the
 pit stop, grid and lap validity tracking that TinyPedal does itself, and the impact direction and damage
 location it estimates. With AMS2 installed in the default Steam
 folder it also checks every field against the game's own `Support/SharedMemory/.../SharedMemory.h` (set
-`AMS2_SHARED_MEMORY_H` to use another path), otherwise that test is skipped. `test_watchlist.py` covers the
+`AMS2_SHARED_MEMORY_H` to use another path), otherwise that test is skipped.
+
+`test_ams2_replay.py` plays a recorded qualifying and race (`tests/data/ams2_istanbul.ams2ses`) through the
+real API, all data modules and all widgets in simulated time, and compares laps, sectors, delta, fuel,
+stats, saved files and more with what the game showed. The recording has no pit stop, safety car period,
+rain, or race with a fixed number of laps, and damage was turned off. `tests/data/make_ams2_session.py` makes such a file from
+an ams2-engineer `.ams2rec` recording, with driver names replaced; set `AMS2_SESSION_FILE` to test with
+another conversion of the same recording, such as one with more frames.
+
+`test_watchlist.py` covers the
 Watchlist name matching and row selection. `test_widget_auto_hide.py` covers the blanked auto hide.

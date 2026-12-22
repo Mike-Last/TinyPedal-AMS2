@@ -9,6 +9,7 @@ import os
 import re
 import sys
 from time import sleep
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,7 @@ sys.path.append("thirdparty")
 
 from tinypedal.adapter import _reader, ams2_reader
 from tinypedal.calculation import rotate_coordinate
+from tinypedal.constant import DATA
 from tinypedal.adapter.ams2_connector import SimAMS2
 from tinypedal.adapter.ams2_data import (
     AMS2ParticipantInfo,
@@ -344,6 +346,90 @@ def test_damage_tracker_wall_impact():
     tracker.update(data, 0, 6.0)
     assert all(abs(after - part * 0.5) < 1e-6 for part, after in zip(before, tracker.severity))
     assert tracker.timestamp == 5.0
+
+
+def test_damage_tracker_engine():
+    """Slowly rising engine damage is not an impact, a sudden rise is"""
+    data = damage_data()
+    tracker = DamageTracker()
+    for step in range(1, 1000):
+        data.mEngineDamage = step * 1e-6
+        tracker.update(data, 0, step * 0.01)
+    assert tracker.timestamp == 0
+    data.mEngineDamage += 0.05
+    tracker.update(data, 0, 10.0)
+    assert tracker.timestamp == 10.0
+
+
+def timed_race(laps: int, distance: float, remaining: float, last_laptime: float) -> AMS2SharedMemory:
+    """Timed race with 2 additional laps, 2nd participant is leading"""
+    data = AMS2SharedMemory()
+    set_participants(data, "Alice", "Bob")
+    data.mSessionState = SessionState.RACE
+    data.mRaceState = RaceState.RACING
+    data.mSessionDuration = 600
+    data.mSessionAdditionalLaps = 2
+    data.mTrackLength = 5000
+    data.mParticipantInfo[0].mRacePosition = 2
+    data.mParticipantInfo[1].mRacePosition = 1
+    data.mParticipantInfo[1].mLapsCompleted = laps
+    data.mParticipantInfo[1].mCurrentLapDistance = distance
+    data.mLastLapTimes[1] = last_laptime
+    data.mEventTimeRemaining = remaining
+    return data
+
+
+def test_timed_race_laps():
+    """Total laps of a timed race with additional laps"""
+    tracker = ParticipantTracker()
+    shmm = SimpleNamespace(ams2Data=timed_race(3, 2500, 120, 100), ams2Tracker=tracker, elapsed=0.0, playerIndex=0)
+    session, lap = ams2_reader.Session(shmm), ams2_reader.Lap(shmm)
+
+    def update(data):
+        shmm.ams2Data = data
+        tracker.update(data, 0.0, 0)
+        return lap.maximum()
+
+    # Started after timer ended, unknown when it did, so time only
+    assert update(timed_race(4, 2500, -1, 100)) == DATA.MAX_LAPS
+    assert session.finish_type(True) == 0 and lap.remaining() == 0
+    # Timer ends 1.7 laps after the last crossing: leader finishes lap 5, then 2 more
+    assert update(timed_race(3, 2500, 120, 100)) == 7
+    assert session.finish_type(True) == 1 and session.finish_type() == 0 and lap.remaining() == 7
+    assert update(timed_race(4, 4000, 1, 100)) == 7
+    # Leader passes the line after the timer ended
+    assert update(timed_race(5, 100, -1, 100)) == 7
+    # No lap time yet, unless known from an earlier session
+    tracker.reset()
+    assert update(timed_race(0, 0, 600, -123)) == DATA.MAX_LAPS
+    tracker.best_laptime = 110
+    assert update(timed_race(0, 0, 600, -123)) == 8
+    # Not a race, or no additional laps
+    data = timed_race(3, 2500, 120, 100)
+    data.mSessionAdditionalLaps = 0
+    assert update(data) == DATA.MAX_LAPS and session.finish_type(True) == 0
+    data.mSessionAdditionalLaps = 2
+    data.mSessionState = SessionState.QUALIFY
+    assert update(data) == DATA.MAX_LAPS and session.finish_type(True) == 0
+
+
+def test_active_after_finish():
+    """Stay active for 3 seconds after the finish line, though the game shows the menu"""
+    info = AMS2Info()
+    sync = info._sync
+    data = sync.player_data
+    sync.synced, sync.paused, sync.player_index = True, False, 0
+    data.mMaxRPM = 8000
+    data.mGameState = GameState.INGAME_INMENU_TIME_TICKING
+    data.mRaceStates[0] = RaceState.FINISHED
+    sync.tracker.lap_start[0] = 100.0
+    sync.elapsed_time = 102.0
+    assert info.isActive
+    sync.elapsed_time = 104.0
+    assert not info.isActive
+    sync.elapsed_time = 102.0
+    data.mRaceStates[0] = RaceState.RACING  # opened menu just after the line
+    assert not info.isActive
 
 
 def test_damage_tracker_collision():
