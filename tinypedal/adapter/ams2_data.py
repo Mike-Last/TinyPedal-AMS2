@@ -44,6 +44,7 @@ class AMS2Constants:
     TYRE_MAX = 4
     VEC_MAX = 3
     INVALID_INDEX = -1
+    SAFETY_CAR_CLASS = b"SafetyCar"
 
 
 class GameState:

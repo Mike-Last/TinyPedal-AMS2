@@ -31,6 +31,7 @@ from ..validator import infnan_to_zero as rmnan
 from . import _reader
 from .ams2_data import (
     TERRAIN_OFFROAD,
+    AMS2Constants,
     CarFlags,
     DrsState,
     FlagColour,
@@ -46,6 +47,8 @@ from .ams2_sharedmemory import MAX_PARTICIPANTS, AMS2Info
 tostr = bytes_decoder()
 
 KELVIN_TO_CELSIUS = -273.15
+SUSPENSION_TRAVEL_OFFSET = 100.0  # millimeters, keeps suspension deflection positive on most cars
+SAFETY_CAR_CLASS = AMS2Constants.SAFETY_CAR_CLASS
 PIT_REQUESTED = frozenset((
     PitSchedule.PLAYER_REQUESTED,
     PitSchedule.ENGINEER_REQUESTED,
@@ -75,6 +78,39 @@ def ams2_sky_type(raininess: float) -> int:
     if raininess < 0.9:
         return 9  # 9 Overcast & Heavy Rain
     return 10  # 10 Overcast & Storm
+
+
+def timed_race_laps(shmm: AMS2Info) -> int:
+    """Total laps of a timed race with additional laps, 0 = unknown, or not such a race
+
+    The leader finishes the lap started before the timer ended, then drives mSessionAdditionalLaps
+    more laps. While the timer is running, its end is estimated from the leader's lap time.
+    """
+    data = shmm.ams2Data
+    laps_extra = data.mSessionAdditionalLaps
+    laps_done = shmm.ams2Tracker.timer_end_laps
+    if (
+        laps_extra <= 0
+        or laps_done < 0
+        or data.mSessionDuration <= 0
+        or data.mSessionState not in (SessionState.RACE, SessionState.FORMATION_LAP)
+    ):
+        return 0
+    seconds = rmnan(data.mEventTimeRemaining)
+    if seconds > 0:
+        for index in range(min(data.mNumParticipants, MAX_PARTICIPANTS)):
+            if data.mParticipantInfo[index].mRacePosition == 1:
+                break
+        else:
+            return 0
+        laptime = rmnan(data.mLastLapTimes[index])
+        if laptime <= 0:  # first lap, use player's from qualifying
+            laptime = shmm.ams2Tracker.best_laptime
+        if laptime <= 0:
+            return 0
+        laps_done += int(seconds / laptime + lap_progress_distance(
+            rmnan(data.mParticipantInfo[index].mCurrentLapDistance), rmnan(data.mTrackLength)))
+    return laps_done + 1 + laps_extra
 
 
 class DataAdapter:
@@ -365,7 +401,7 @@ class Lap(_reader.Lap, DataAdapter):
         idx = self.index_of(index)
         data = self.shmm.ams2Data
         dist = rmnan(data.mParticipantInfo[idx].mCurrentLapDistance)
-        # AMS2 holds lap distance at 0.0 through pit exit until pit mode clears;
+        # Lap distance can be 0.0 during pit exit (seen in some sessions, not in all);
         # report a tiny positive distance while exiting pits so lap modules arm on
         # the outlap while in_pits() is still True.
         if dist == 0 and data.mPitModes[idx] in PIT_EXIT_MODES:
@@ -385,14 +421,19 @@ class Lap(_reader.Lap, DataAdapter):
         laps = self.shmm.ams2Data.mLapsInEvent
         if laps > 0:
             return laps
+        laps = timed_race_laps(self.shmm)
+        if laps > 0:
+            return laps
         return DATA.MAX_LAPS
 
     def remaining(self, index: int | None = None) -> float:
         """Remaining lap, count from current lap progress"""
-        data = self.shmm.ams2Data
-        if data.mLapsInEvent <= 0:
+        laps_total = self.shmm.ams2Data.mLapsInEvent
+        if laps_total <= 0:
+            laps_total = timed_race_laps(self.shmm)
+        if laps_total <= 0:
             return 0.0
-        laps_left = rmnan(data.mLapsInEvent - self.completed(index) - self.progress(index))
+        laps_left = rmnan(laps_total - self.completed(index) - self.progress(index))
         if laps_left < 0:
             laps_left = 0.0
         return laps_left
@@ -407,7 +448,11 @@ class Lap(_reader.Lap, DataAdapter):
         return 2
 
     def safety_car_distance(self) -> float:
-        """Safety car's distance into lap (meters)"""
+        """Safety car's distance into lap (meters), AMS2 lists the safety car as a participant"""
+        data = self.shmm.ams2Data
+        for index in range(min(data.mNumParticipants, MAX_PARTICIPANTS) - 1, -1, -1):  # normally last
+            if data.mCarClassNames[index].value == SAFETY_CAR_CLASS:
+                return rmnan(data.mParticipantInfo[index].mCurrentLapDistance)
         return 0.0
 
     def safety_car_active(self) -> bool:
@@ -476,7 +521,11 @@ class Session(_reader.Session, DataAdapter):
         data = self.shmm.ams2Data
         if data.mSessionDuration <= 0 and data.mLapsInEvent > 0:
             return 1  # laps only
-        return 0  # time only (plus mSessionAdditionalLaps after time expired)
+        # Time only. With additional laps after the timer, time alone gives too few laps,
+        # so count laps instead wherever a choice is given.
+        if as_lap is not None and timed_race_laps(self.shmm) > 0:
+            return 1
+        return 0
 
     def in_race(self) -> bool:
         """Is in race session"""
@@ -693,9 +742,14 @@ class Timing(_reader.Timing, DataAdapter):
     def current_laptime(self, index: int | None = None) -> float:
         """Current lap time (seconds)"""
         data = self.shmm.ams2Data
-        if self.is_player_index(index):
-            return max(rmnan(data.mCurrentTime), 0.0)
         idx = self.index_of(index)
+        if self.is_player_index(index):
+            # AMS2 keeps the time of the last lap after the session is finished,
+            # count from the finish line as on any other lap
+            lap_start = self.shmm.ams2Tracker.lap_start[idx]
+            if lap_start > 0 and data.mRaceStates[idx] == RaceState.FINISHED:
+                return max(self.shmm.elapsed - lap_start, 0.0)
+            return max(rmnan(data.mCurrentTime), 0.0)
         sector = data.mParticipantInfo[idx].mCurrentSector
         if sector == 0:
             s1 = data.mCurrentSector1Times[idx]
@@ -972,8 +1026,15 @@ class Vehicle(_reader.Vehicle, DataAdapter):
         return class_names[self.index_of(index)].value == class_names[self.shmm.playerIndex].value
 
     def total_vehicles(self) -> int:
-        """Total vehicles"""
-        return min(max(self.shmm.ams2Data.mNumParticipants, 0), MAX_PARTICIPANTS)
+        """Total vehicles, without the safety car
+
+        AMS2 lists the safety car as last participant, in last place, parked in the pit lane.
+        """
+        data = self.shmm.ams2Data
+        total = min(max(data.mNumParticipants, 0), MAX_PARTICIPANTS)
+        if total > 1 and data.mCarClassNames[total - 1].value == SAFETY_CAR_CLASS:
+            return total - 1
+        return total
 
     def place(self, index: int | None = None) -> int:
         """Vehicle overall place"""
@@ -1201,20 +1262,24 @@ class Wheel(_reader.Wheel, DataAdapter):
         )
 
     def third_spring_deflection(self, index: int | None = None) -> tuple[float, ...]:
-        """Third spring deflection front & rear (convert meters to millimeters)"""
+        """Third spring deflection front & rear (convert meters to millimeters), see suspension_deflection"""
         data = self.shmm.ams2Data.mSuspensionTravel
-        front = rmnan((data[0] + data[1]) * 500)
-        rear = rmnan((data[2] + data[3]) * 500)
+        front = SUSPENSION_TRAVEL_OFFSET - rmnan((data[0] + data[1]) * 500)
+        rear = SUSPENSION_TRAVEL_OFFSET - rmnan((data[2] + data[3]) * 500)
         return front, front, rear, rear
 
     def suspension_deflection(self, index: int | None = None) -> tuple[float, ...]:
-        """Suspension deflection (convert meters to millimeters)"""
+        """Suspension deflection (convert meters to millimeters)
+
+        AMS2 travel gets smaller while the suspension is compressed, the opposite of rF2,
+        so it is inverted. The offset has no meaning, only the change in position does.
+        """
         data = self.shmm.ams2Data.mSuspensionTravel
         return (
-            rmnan(data[0]) * 1000,
-            rmnan(data[1]) * 1000,
-            rmnan(data[2]) * 1000,
-            rmnan(data[3]) * 1000,
+            SUSPENSION_TRAVEL_OFFSET - rmnan(data[0]) * 1000,
+            SUSPENSION_TRAVEL_OFFSET - rmnan(data[1]) * 1000,
+            SUSPENSION_TRAVEL_OFFSET - rmnan(data[2]) * 1000,
+            SUSPENSION_TRAVEL_OFFSET - rmnan(data[3]) * 1000,
         )
 
     def suspension_force(self, index: int | None = None) -> tuple[float, ...]:
