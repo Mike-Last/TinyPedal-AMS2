@@ -64,11 +64,11 @@ def test_parse_driver_names():
 
 
 def test_row_count():
-    """One row per watched name, plus the player if shown, at least one row"""
+    """One row per watched name, plus the player if shown, at least 2 rows (widget fails with 1)"""
     assert len(rows("alice smith, bob, carol")) == 4
     assert len(rows("alice smith, bob, carol", show_player=False)) == 3
-    assert len(rows("")) == 1
-    assert len(rows("", show_player=False)) == 1
+    assert len(rows("")) == 2
+    assert len(rows("", show_player=False)) == 2
 
 
 def test_exact_match():
@@ -96,7 +96,7 @@ def test_missing_driver():
 def test_without_player():
     """Player row is left out when show_player is off"""
     assert rows("alice smith, alice jones", show_player=False) == [(-2.0, 1), (10.0, 3)]
-    assert rows("nobody", show_player=False) == [NA]
+    assert rows("nobody", show_player=False) == [NA, NA]
 
 
 def test_vehicle_in_garage(module_info):

@@ -55,10 +55,13 @@ class Realtime(relative.Realtime):
             self.set_widget_hidden(not self.watched_present)
 
     def row_count(self, rows: int) -> int:
-        """One row per watched driver name, plus the player"""
+        """One row per watched driver name, plus the player
+
+        At least 2 rows, set_rawtext() returns a single object instead of a tuple for 1 row.
+        """
         self.watched_names = parse_driver_names(self.wcfg["watched_driver_names"])
         self.show_player = bool(self.wcfg["show_player"])
-        return max(len(self.watched_names) + self.show_player, 1)
+        return max(len(self.watched_names) + self.show_player, 2)
 
     def relative_list(self, player_idx: int):
         """Relative rows of watched drivers only, in track order, empty rows last
