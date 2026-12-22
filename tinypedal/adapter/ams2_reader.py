@@ -881,30 +881,34 @@ class Tyre(_reader.Tyre, DataAdapter):
         return "", "", "", ""
 
     def surface_temperature_avg(self, index: int | None = None) -> tuple[float, ...]:
-        """Tyre surface temperature set (Celsius) average"""
-        data = self.shmm.ams2Data
-        left = data.mTyreTempLeft
-        center = data.mTyreTempCenter
-        right = data.mTyreTempRight
-        return (
-            rmnan((left[0] + center[0] + right[0]) / 3),
-            rmnan((left[1] + center[1] + right[1]) / 3),
-            rmnan((left[2] + center[2] + right[2]) / 3),
-            rmnan((left[3] + center[3] + right[3]) / 3),
+        """Tyre surface temperature set (Celsius) average
+
+        Tread temperature is the average of left, center, right, and always available.
+        """
+        data = self.shmm.ams2Data.mTyreTreadTemp
+        return tuple(
+            rmnan(data[idx]) + KELVIN_TO_CELSIUS if data[idx] > 0 else 0.0
+            for idx in range(4)
         )
 
     def surface_temperature_ico(self, index: int | None = None) -> tuple[float, ...]:
-        """Tyre surface temperature set (Celsius) left,center,right"""
+        """Tyre surface temperature set (Celsius) left,center,right
+
+        AMS2 reports 0 for all three while it drives the car out of the garage, and after
+        the session is finished, use average temperature instead.
+        """
         data = self.shmm.ams2Data
         left = data.mTyreTempLeft
         center = data.mTyreTempCenter
         right = data.mTyreTempRight
-        return (
-            rmnan(left[0]), rmnan(center[0]), rmnan(right[0]),
-            rmnan(left[1]), rmnan(center[1]), rmnan(right[1]),
-            rmnan(left[2]), rmnan(center[2]), rmnan(right[2]),
-            rmnan(left[3]), rmnan(center[3]), rmnan(right[3]),
-        )
+        average = self.surface_temperature_avg()
+        output: list[float] = []
+        for idx in range(4):
+            if left[idx] == center[idx] == right[idx] == 0:
+                output += (average[idx],) * 3
+            else:
+                output += (rmnan(left[idx]), rmnan(center[idx]), rmnan(right[idx]))
+        return tuple(output)
 
     def inner_temperature_avg(self, index: int | None = None) -> tuple[float, ...]:
         """Tyre inner temperature set (Celsius) average"""
