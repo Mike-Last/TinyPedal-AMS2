@@ -22,6 +22,7 @@ Engine temperature Widget
 
 from .. import api, units
 from .. import calculation as calc
+from ..setting.default_widget import WIDGET_DEFAULT
 from ._base import Overlay
 
 
@@ -243,6 +244,14 @@ class Realtime(Overlay):
                 column=self.wcfg["display_order_exhaust_temperature"],
             )
 
+        # fork: temperature limits of the car, unless user has changed the threshold
+        self.overheat_oil = self.wcfg["overheat_threshold_oil"]
+        self.overheat_water = self.wcfg["overheat_threshold_water"]
+        default = WIDGET_DEFAULT["engine_temperature"]
+        use_limit = self.wcfg["enable_vehicle_overheat_threshold"]
+        self.use_oil_limit = use_limit and self.overheat_oil == default["overheat_threshold_oil"]
+        self.use_water_limit = use_limit and self.overheat_water == default["overheat_threshold_water"]
+
         # Last data
         self.last_elapsed_time = 0.0
         self.last_lap_number = -1
@@ -252,6 +261,7 @@ class Realtime(Overlay):
 
     def timerEvent(self, event):
         """Update when vehicle on track"""
+        self.update_threshold()
         lap_number = api.read.lap.completed()
         elapsed_time = api.read.timing.elapsed()
 
@@ -313,6 +323,16 @@ class Realtime(Overlay):
             if self.wcfg["show_net_change_per_lap"] and new_lap:
                 self.update_net(self.bar_exhaust_net, temp_exhaust, self.bar_exhaust_net.last)
 
+    def update_threshold(self):
+        """Update overheat threshold to temperature limits of the car"""
+        get_limits = getattr(api.read.engine, "temperature_limit", None)  # AMS2 only
+        if get_limits:
+            oil_limit, water_limit = get_limits()
+            if self.use_oil_limit:
+                self.overheat_oil = oil_limit or self.wcfg["overheat_threshold_oil"]
+            if self.use_water_limit:
+                self.overheat_water = water_limit or self.wcfg["overheat_threshold_water"]
+
     # GUI update methods
     def update_oil(self, target, data):
         """Oil temperature"""
@@ -320,7 +340,7 @@ class Realtime(Overlay):
             target.last = data
             text_temp = f"{self.unit_temp(data):.3f}"
             target.text = f"{text_temp:.5}°"
-            target.bg = self.bar_style_oil_temp[data >= self.wcfg["overheat_threshold_oil"]]
+            target.bg = self.bar_style_oil_temp[data >= self.overheat_oil]
             target.update()
 
     def update_water(self, target, data):
@@ -329,7 +349,7 @@ class Realtime(Overlay):
             target.last = data
             text_temp = f"{self.unit_temp(data):.3f}"
             target.text = f"{text_temp:.5}°"
-            target.bg = self.bar_style_water_temp[data >= self.wcfg["overheat_threshold_water"]]
+            target.bg = self.bar_style_water_temp[data >= self.overheat_water]
             target.update()
 
     def update_exhaust(self, target, data):

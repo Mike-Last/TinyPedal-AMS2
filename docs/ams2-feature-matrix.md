@@ -13,10 +13,10 @@ feature counts as a placeholder when its method only returns a constant.
 
 | | rF2 | LMU | ACC | AMS2 |
 |---|:-:|:-:|:-:|:-:|
-| Features with data | 147 | 163 | 125 | 127 |
-| Placeholders | 27 | 11 | 49 | 47 |
+| Features with data | 147 | 163 | 125 | 131 |
+| Placeholders | 27 | 11 | 49 | 43 |
 
-AMS2 now has slightly more coverage than ACC: 127 features with data and 47 placeholders. rF2 and LMU get more because
+AMS2 now has slightly more coverage than ACC: 131 features with data and 43 placeholders. rF2 and LMU get more because
 they have a REST API and a richer shared memory plugin. Most AMS2 placeholders are also placeholders for ACC,
 so the widgets that use them already cope with missing data (they show zero or blank, or fall back to a
 widget setting).
@@ -35,6 +35,12 @@ done by `DamageTracker` in `ams2_sharedmemory.py`, which updates with every shar
 | `vehicle.impact_position` | Damage widget (impact cone) | For car contact, the direction of the other car (`mLastOpponentCollisionIndex`) from the player's position and heading. For anything else, the opposite of the largest sudden velocity change (`mWorldVelocity`) in the 0.3 s before damage rises, as the car is pushed away from where it was hit. Velocity changes under 0.5 m/s between samples (about 5 g at 100 Hz) are ignored as normal driving. Both use the same position and heading conventions as the Radar widget. |
 | `vehicle.damage_severity` | Damage, Damage stats | Each rise in aero damage goes to the body parts facing the impact (the part straight on gets twice the share of each neighbour). A part takes at most heavy damage (2), and any excess goes to the other parts, so the total stays at aero damage x 16 and the body integrity reading is unchanged. With no impact direction, damage is spread evenly, as before. Repairs scale every part down. Viewing another car, or a session reset, starts again from that car's damage spread evenly. |
 
+## AMS2 gaps filled from game files
+
+`ams2_cars.py` has the steering range, wheelbase and wheel track of each car. It also has values that the shared
+reader interface has no feature for, as do `ams2_tyres.py` and `ams2_tracks.py` (see `FORK-AMS2.md`). Widgets ask
+for those with `getattr`, so that the other readers and `_reader.py` stay unchanged.
+
 ## AMS2 gaps that could still be filled
 
 | Feature | Used by | How | Confidence |
@@ -48,8 +54,6 @@ done by `DamageTracker` in `ams2_sharedmemory.py`, which updates with every shar
 |---|---|
 | `tyre.slip_angle` | `mLocalVelocity` and `mAngularVelocity` (yaw rate, not used yet) give axle slip only if you know the distance from the centre of gravity to each axle, and the front also needs the steering ratio. AMS2 provides neither. |
 | `session.wetness` | No field. Building it up from rain density over time would be a guess, and the Weather widget would show it as fact. |
-| `inputs.steering_range` | No field. ACC uses a table of steering lock per car; AMS2 has too many cars for that to be practical. The steering widgets already have a `manual_steering_range` setting. |
-| `wheel.track_front/rear`, `wheel.wheelbase` | ACC works these out from tyre contact points; AMS2 does not send them. The Rake angle and Roll angle widgets fall back to their own settings. |
 | `vehicle.pit_stop_time`, `engine.absolute_refill` | ACC estimates them from the fuel set in the pit menu; AMS2 does not send pit menu settings. |
 
 ## Not provided by AMS2
@@ -145,7 +149,7 @@ any of these are wanted, a fork-only widget that reads the AMS2 data directly ke
 | `clutch` | ✅ | ✅ | ✅ | ✅ |  |
 | `clutch_raw` | ✅ | ✅ | ✅ | ✅ |  |
 | `steering` | ✅ | ✅ | ✅ | ✅ |  |
-| `steering_range` | ✅ | ✅ | ✅ | — |  |
+| `steering_range` | ✅ | ✅ | ✅ | ✅ | from game files |
 | `force_feedback` | ✅ | ✅ | ✅ | — |  |
 
 ### Lap
@@ -300,9 +304,9 @@ any of these are wanted, a fork-only widget that reads the AMS2 data directly ke
 
 | Feature | rF2 | LMU | ACC | AMS2 | AMS2 note |
 |---|:-:|:-:|:-:|:-:|---|
-| `track_front` | — | — | ✅ | — |  |
-| `track_rear` | — | — | ✅ | — |  |
-| `wheelbase` | — | — | ✅ | — |  |
+| `track_front` | — | — | ✅ | ✅ | from game files |
+| `track_rear` | — | — | ✅ | ✅ | from game files |
+| `wheelbase` | — | — | ✅ | ✅ | from game files |
 | `camber` | ✅ | ✅ | — | — |  |
 | `toe` | ✅ | ✅ | ✅ | — |  |
 | `rotation` | ✅ | ✅ | ✅ | ✅ |  |

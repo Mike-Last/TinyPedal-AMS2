@@ -18,7 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from ams2_replay import SESSION_FILE, RecordedSession, Replay
 
-from tinypedal.adapter import ams2_reader, ams2_tyres
+from tinypedal.adapter import ams2_cars, ams2_reader, ams2_tracks, ams2_tyres
 from tinypedal.adapter.ams2_data import GameState, SessionState
 from tinypedal.adapter.ams2_sharedmemory import AMS2Info
 from tinypedal.calculation import rotate_coordinate
@@ -635,14 +635,60 @@ def test_optimal_tyre_temperature(garage):
     ("Unknown", "", "Soft Slick", None),
 ])
 def test_optimal_tyre_temperature_names(class_name, vehicle_name, compound_name, expected):
-    assert ams2_tyres.optimal_temperature(class_name, vehicle_name, compound_name) == expected
+    tyre = ams2_tyres.optimal_tyre(class_name, vehicle_name, compound_name)
+    assert (tyre and tyre[:2]) == expected
 
 
-def test_optimal_tyre_temperature_table():
-    for ranges in (*ams2_tyres.CLASS_RANGES.values(), *ams2_tyres.CAR_RANGES.values()):
-        assert all(0 < lowest < highest < 150 for lowest, highest in ranges.values())
-        assert set(ranges) <= {kind for _, kind in ams2_tyres.COMPOUND_WORDS} | {"default"}
-    assert all(class_name in ams2_tyres.CLASS_RANGES for class_name, _ in ams2_tyres.CAR_RANGES)
+def test_game_file_tables():
+    for tyres in (*ams2_tyres.CLASS_TYRES.values(), *ams2_tyres.CAR_TYRES.values()):
+        for lowest, highest, front, rear in tyres.values():
+            assert 0 < lowest < highest < 150 and 90 < front < 650 and 90 < rear < 650
+        assert set(tyres) <= {kind for _, kind in ams2_tyres.COMPOUND_WORDS} | {"default"}
+    assert all(class_name in ams2_tyres.CLASS_TYRES for class_name, _ in ams2_tyres.CAR_TYRES)
+    for name in ams2_cars.CARS:
+        car = ams2_cars.car_values(name)
+        assert 180 <= car.steering_range <= 1080
+        assert 1000 < car.wheelbase < 4000 and 900 < car.track_front < 2200 and 900 < car.track_rear < 2200
+        assert all(0 < lowest < highest <= 1000 for lowest, highest in (car.brake_front, car.brake_rear))
+        assert 90 < car.oil_limit < 140 and (car.water_limit == 0 or 60 < car.water_limit < 120)
+    for layouts in ams2_tracks.TRACKS.values():
+        for length, limit, pit_entry, pit_exit in layouts:
+            assert limit in (0, 60, 72, 100)
+            assert pit_entry == pit_exit == 0 or 50 < (pit_exit - pit_entry) % length < 1000
+
+
+def test_pit_lane_layouts():
+    limit = pytest.approx(60 / 3.6)
+    assert ams2_tracks.pit_lane("Hockenheim", "GP", 4574) == (limit, 4482, 250)
+    assert ams2_tracks.pit_lane("Hockenheim", "GP", 1240) == (limit, 900, 976)
+    assert ams2_tracks.pit_lane("Silverstone", "Silverstone_1975", 4759)[0] == 0  # not in game files
+    assert ams2_tracks.pit_lane("Unknown", "GP", 5000) is None
+
+
+def test_values_from_game_files(garage, driving):
+    """Mercedes-AMG GT3 Evo at Istanbul"""
+    assert garage.inputs.steering_range() == 640
+    assert (garage.wheel.wheelbase(), garage.wheel.track_front(), garage.wheel.track_rear()) == (2636, 1714, 1694)
+    assert garage.brake.optimal_temperature() == ((400, 650), (400, 650))
+    assert garage.engine.temperature_limit() == (130, 115)
+    assert garage.tyre.optimal_pressure() == (200,) * 4
+    assert garage.session.pit_lane() == (pytest.approx(60 / 3.6), 5322, 368)
+    # Warm tyres are close to optimal pressure
+    for reading in driving[len(driving) // 2:]:
+        assert reading.tyre.pressure() == pytest.approx((200,) * 4, abs=12)
+
+
+def test_unknown_car(session):
+    unknown = Reading(session, session.index_at(15))
+    unknown.data.mCarName = b"Unknown"
+    unknown.data.mCarClassName = b"Unknown"
+    unknown.data.mTrackLocation = b"Unknown"
+    assert unknown.inputs.steering_range() == unknown.wheel.wheelbase() == unknown.wheel.track_front() == 0
+    assert unknown.brake.optimal_temperature() == (None, None)
+    assert unknown.engine.temperature_limit() == (0, 0)
+    assert unknown.tyre.optimal_pressure() == (0,) * 4
+    assert unknown.tyre.optimal_surface_temperature() == (None,) * 4
+    assert unknown.session.pit_lane() is None
 
 
 def test_tyre_temperature_colors(session, tmp_path, monkeypatch):
@@ -674,7 +720,7 @@ def test_tyre_temperature_colors(session, tmp_path, monkeypatch):
         assert {temp: colors(temp) for temp in expected} == {temp: {color} for temp, color in expected.items()}
 
         # Another car with same class and compound name, after leaving the track
-        monkeypatch.setitem(ams2_tyres.CAR_RANGES, ("GT3_Gen2", "Mercedes-AMG GT3 Evo"), {"soft": (30, 40)})
+        monkeypatch.setitem(ams2_tyres.CAR_TYRES, ("GT3_Gen2", "Mercedes-AMG GT3 Evo"), {"soft": (30, 40, 200, 200)})
         test_widget.post_update()
         assert colors(35) == {"#4F4"} and colors(70) == {"#F44"}
 
@@ -692,6 +738,78 @@ def test_tyre_temperature_colors(session, tmp_path, monkeypatch):
         test_widget = getattr(widget, name).Realtime(replay.cfg, name)
         assert colors(35) == {"#44F"} and colors(80) == {"#4F4"}
         test_widget.close()
+    finally:
+        replay.close()
+
+
+def test_widget_limits(session, tmp_path, monkeypatch):
+    """Brake, engine & tyre pressure widgets use values of the car, unless user has changed the setting"""
+    from PySide2.QtWidgets import QApplication
+
+    import tinypedal
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    monkeypatch.setattr(tinypedal, "container", SimpleNamespace(overlay=None), raising=False)
+    replay = Replay(monkeypatch, session, tmp_path, ("module_mapping",))
+
+    def create(name, **options):
+        from tinypedal import widget
+        replay.cfg.user.setting[name].update(options)
+        return getattr(widget, name).Realtime(replay.cfg, name)
+
+    def reading(group, name, value):
+        monkeypatch.setattr(getattr(ams2_reader, group), name, lambda self, index=None: value)
+
+    def brake_colors(temperature):
+        reading("Brake", "temperature", temperature)
+        brakes.timerEvent(None)
+        return [bar.bg for bar in brakes.bars_btemp]
+
+    def engine_warnings(oil, water):
+        reading("Engine", "oil_temperature", oil)
+        reading("Engine", "water_temperature", water)
+        engine.timerEvent(None)
+        warning = replay.cfg.user.setting["engine_temperature"]["warning_color_overheat"]
+        return engine.bar_oil_temp.bg == warning, engine.bar_water_temp.bg == warning
+
+    def pressure_colors(*pressure):
+        reading("Tyre", "pressure", pressure)
+        pressures.timerEvent(None)
+        return [bar.fg for bar in pressures.bars_tpres]
+
+    try:
+        for _ in replay.run(25):
+            pass
+        # Pit lane from game files, both before and after driving out of the pits
+        assert replay.minfo.mapping.pitSpeedLimit == pytest.approx(60 / 3.6)
+        for _ in replay.run(60):
+            pass
+        mapping = replay.minfo.mapping
+        assert (mapping.pitEntryPosition, mapping.pitExitPosition) == (5322, 368)
+        assert mapping.pitSpeedLimit == pytest.approx(60 / 3.6)
+        assert mapping.pitPassTime == pytest.approx((5339 - 5322 + 368) / (60 / 3.6), abs=0.5)
+
+        brakes = create("brake_temperature")
+        assert brake_colors((150, 350, 400, 650)) == ["#44F", "#4FF", "#4F4", "#4F4"]
+        assert brake_colors((250, 660, 760, 860)) == ["#48F", "#FF4", "#F84", "#F44"]
+        replay.cfg.user.brakes["GT3_Gen2 - Mercedes-AMG Rear Brake"]["heatmap"] = "brake_optimal_300"
+        brakes = create("brake_temperature")
+        assert brake_colors((610, 610, 610, 610)) == ["#4F4", "#4F4", "#F44", "#F44"]
+        brakes = create("brake_temperature", enable_optimal_temperature_range=False)
+        assert brake_colors((640, 640, 640, 640)) == ["#FF4", "#FF4", "#F44", "#F44"]
+
+        engine = create("engine_temperature")
+        assert engine_warnings(129, 114) == (False, False)
+        assert engine_warnings(130, 115) == (True, True)
+        engine = create("engine_temperature", overheat_threshold_oil=120)  # changed by user
+        assert engine_warnings(121, 114) == (True, False)
+        engine = create("engine_temperature", overheat_threshold_oil=110, enable_vehicle_overheat_threshold=False)
+        assert engine_warnings(111, 111) == (True, True)
+
+        pressures = create("tyre_pressure")
+        assert pressure_colors(192, 193, 207, 208) == ["#66CCFF", "#44FF44", "#44FF44", "#FF6600"]
+        pressures = create("tyre_pressure", enable_optimal_pressure_color=False)
+        assert pressure_colors(192, 193, 207, 208) == ["#66CCFF"] * 4  # tyres are still cold
     finally:
         replay.close()
 

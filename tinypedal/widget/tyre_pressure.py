@@ -81,6 +81,11 @@ class Realtime(Overlay):
                 self.wcfg["background_color_pressure"],
             ),
         )
+        # fork: cold, hot & optimal pressure
+        style_optimal = (self.wcfg["font_color_pressure_optimal"], self.wcfg["background_color_pressure"])
+        self.bar_style_tpres += (style_optimal[::-1] if self.wcfg["swap_style"] else style_optimal,)
+        self.optimal_tolerance = max(self.wcfg["optimal_pressure_tolerance"], 0)
+        self.optimal_pres = (0, 0, 0, 0)
         self.bars_tpres = self.set_rawtext(
             text=DATA.TEXT_NA,
             padding=bar_padx,
@@ -139,6 +144,7 @@ class Realtime(Overlay):
 
     def post_update(self):
         self.last_in_pits = -1
+        self.last_compounds = ("", "", "", "")  # fork: next car may have same compound name, but other pressure
 
     def timerEvent(self, event):
         """Update when vehicle on track"""
@@ -156,12 +162,21 @@ class Realtime(Overlay):
                     for tyre_idx, bar_tcmpd in enumerate(self.bars_tcmpd):
                         self.update_tcmpd(bar_tcmpd, compounds[tyre_idx])
                 self.last_compounds = compounds
+                # fork: optimal pressure
+                get_pressure = getattr(api.read.tyre, "optimal_pressure", None)  # AMS2 only
+                if self.wcfg["enable_optimal_pressure_color"] and get_pressure:
+                    self.optimal_pres = get_pressure()
 
         # Tyre pressure: 0 - fl, 1 - fr, 2 - rl, 3 - rr
         tpres = api.read.tyre.pressure()
         ctemp = api.read.tyre.carcass_temperature()
         for tyre_idx, bar_tpres in enumerate(self.bars_tpres):
-            self.update_tpres(bar_tpres, tpres[tyre_idx], ctemp[tyre_idx] >= self.hot_pres_temp)
+            optimal = self.optimal_pres[tyre_idx]
+            if optimal:
+                style = self.optimal_style(tpres[tyre_idx] - optimal)
+            else:
+                style = ctemp[tyre_idx] >= self.hot_pres_temp
+            self.update_tpres(bar_tpres, tpres[tyre_idx], style)
 
         # Pressure deviation
         if self.wcfg["show_pressure_deviation"]:
@@ -170,13 +185,19 @@ class Realtime(Overlay):
                 self.update_pdiff(bar_pdiff, peak_pres - self.tpavg[tyre_idx])
                 self.tpavg[tyre_idx] = self.calc_ema_tpres(self.tpavg[tyre_idx], tpres[tyre_idx])
 
+    def optimal_style(self, difference: float) -> int:
+        """Style index of pressure difference to optimal: 0 lower, 1 higher, 2 optimal"""
+        if abs(difference) <= self.optimal_tolerance:
+            return 2
+        return int(difference > 0)
+
     # GUI update methods
-    def update_tpres(self, target, data, is_hot):
+    def update_tpres(self, target, data, style):
         """Tyre pressure"""
         if target.last != data:
             target.last = data
             target.text = f"{self.unit_pres(data):.2f}"[:self.text_width].strip(".")
-            target.fg, target.bg = self.bar_style_tpres[is_hot]
+            target.fg, target.bg = self.bar_style_tpres[style]
             target.update()
 
     def update_pdiff(self, target, data):

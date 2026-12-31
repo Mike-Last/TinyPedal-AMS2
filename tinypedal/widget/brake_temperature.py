@@ -28,6 +28,7 @@ from ..userfile.heatmap import (
     select_brake_heatmap_name,
     set_predefined_brake_name,
 )
+from ..userfile.heatmap_range import is_default_brake_heatmap, range_heatmap_color
 from ._base import Overlay
 
 
@@ -218,7 +219,25 @@ class Realtime(Overlay):
             fg_color=self.wcfg["font_color_temperature"],
             bg_color=self.wcfg["background_color_temperature"],
         )
+        # fork: optimal temperature range of the brake, unless user has selected a heatmap for it
+        get_ranges = getattr(api.read.brake, "optimal_temperature", None)  # AMS2 only
+        if self.wcfg["enable_optimal_temperature_range"] and get_ranges:
+            range_f, range_r = get_ranges()
+            if range_f and is_default_brake_heatmap(brake_name_front):
+                heatmap_style_f = self.range_style(range_f)
+            if range_r and is_default_brake_heatmap(brake_name_rear):
+                heatmap_style_r = self.range_style(range_r)
         self.heatmap_styles[0] = heatmap_style_f
         self.heatmap_styles[1] = heatmap_style_f
         self.heatmap_styles[2] = heatmap_style_r
         self.heatmap_styles[3] = heatmap_style_r
+
+    def range_style(self, temp_range: tuple[int, int]):
+        """Heatmap style from optimal temperature range"""
+        return range_heatmap_color(
+            *temp_range,
+            step=temp_range[0] / 4,  # as large as in default heatmap for carbon & steel, smaller for karts
+            swap_style=not self.wcfg["swap_style"],
+            fg_color=self.wcfg["font_color_temperature"],
+            bg_color=self.wcfg["background_color_temperature"],
+        )

@@ -190,6 +190,7 @@ class Realtime(Overlay):
             if temp_range:
                 self.heatmap_styles[index] = range_heatmap_color(
                     *temp_range,
+                    step=10,
                     swap_style=self.wcfg["swap_style"],
                     fg_color=self.wcfg["font_color_surface"],
                     bg_color=self.wcfg["background_color_surface"],

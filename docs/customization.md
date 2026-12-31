@@ -1463,6 +1463,8 @@ Track info editor is used for editing [Tracks Preset](#tracks-preset). Note, any
 
 `Pit speed (m/s)` column is pit lane speed limit (in meters per second). This value is automatically recorded or updated by [Mapping Module](#mapping-module). Note, vehicle pit limiter must be activated while in pit lane to allow recording speed limit.
 
+Note, for AMS2, pit entry, pit exit and pit speed come from game files (V1.7.1.0) where available, and replace any value in this preset.
+
 `Speed trap (m)` column is speed trap position (in meters) relative to track length. To manually set speed trap position at your current on-track position, `Right-Click` on corresponding track's speed trap column and select `Set from Telemetry`.
 
 `Orient (°)` column sets display orientation angle (in degrees) for [Track Map](#track-map-1) widget, which allows custom map orientation for individual map without having to switch and config different presets. This option is additive to `display_orientation` option in Track Map widget.
@@ -2149,6 +2151,11 @@ Note, if temperature drops below `-100` degrees Celsius, temperature readings wi
     enable_heatmap_auto_matching
 Enable automatically heatmap style matching for specific brakes defined in `brakes.json` preset. This option applies matching heatmap style to front and rear brakes separately.
 
+    enable_optimal_temperature_range
+Color each brake from its own optimal temperature range: green within the range, blue to cyan below, yellow to red above. This option requires `enable_heatmap_auto_matching`, and is only available for AMS2, where ranges come from game files (V1.7.1.0).
+
+Note, a heatmap that was selected for a brake in `brakes.json` preset is used instead of the range, except `brake_optimal_400`, which every new brake starts with.
+
     heatmap_name
 Set heatmap preset name that is defined in `heatmap.json` preset. Note, this option has no effect while `enable_heatmap_auto_matching` is enabled.
 
@@ -2634,6 +2641,9 @@ Show water temperature.
 
     show_exhaust_temperature
 Show exhaust temperature. This option only works for `ACC`.
+
+    enable_vehicle_overheat_threshold
+Use oil and water temperature limits of the vehicle as overheat threshold. Engine wears faster above the oil limit, and game warns above the water limit. This option only affects thresholds that are still at default value, and is only available for AMS2, where limits come from game files (V1.7.1.0).
 
     overheat_threshold_*
 Set temperature threshold for overheat color indicator, unit in Celsius.
@@ -5138,6 +5148,12 @@ Show warning indication when load (in Newtons) is below the threshold.
 
     hot_pressure_temperature_threshold
 Set minimum temperature threshold (measured from tyre carcass in Celsius) for hot pressure indication. Default is `65` degrees Celsius. Default color for cold pressure is blue, and orange for hot pressure.
+
+    enable_optimal_pressure_color
+Color tyre pressure by difference to optimal hot pressure of the tyre, instead of tyre carcass temperature. Default color is blue for lower, green for optimal, and orange for higher pressure. This option is only available for AMS2, where optimal pressure comes from game files (V1.7.1.0).
+
+    optimal_pressure_tolerance
+Set maximum difference (in kPa) to optimal pressure that is still shown as optimal. Default is `7` kPa, about 1 psi.
 
     show_pressure_deviation
 Show average tyre pressure deviation between each tyre and the tyre with highest pressure.

@@ -29,6 +29,7 @@ from ..formatter import strip_invalid_char
 from ..validator import bytes_decoder
 from ..validator import infnan_to_zero as rmnan
 from . import _reader
+from .ams2_cars import CarValues, car_values
 from .ams2_data import (
     TERRAIN_OFFROAD,
     AMS2Constants,
@@ -43,7 +44,8 @@ from .ams2_data import (
     YellowFlagState,
 )
 from .ams2_sharedmemory import MAX_PARTICIPANTS, AMS2Info
-from .ams2_tyres import optimal_temperature
+from .ams2_tracks import pit_lane
+from .ams2_tyres import optimal_tyre
 
 tostr = bytes_decoder()
 
@@ -141,6 +143,10 @@ class DataAdapter:
             return index
         return 0
 
+    def player_car(self) -> CarValues:
+        """Values of player's car, from game files"""
+        return car_values(tostr(self.shmm.ams2Data.mCarName))
+
 
 class State(_reader.State, DataAdapter):
     """State"""
@@ -182,6 +188,14 @@ class Brake(_reader.Brake, DataAdapter):
         if bias < 0:
             return 0.0
         return rmnan(1 - bias)
+
+    def optimal_temperature(self) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
+        """Player's optimal brake temperature range (Celsius), front, rear, None if unknown
+
+        Only AMS2 has this, from game files, it is not part of the shared reader interface.
+        """
+        car = self.player_car()
+        return car.brake_front, car.brake_rear
 
     def migration(self, index: int | None = None) -> float:
         """Brake migration (percent)"""
@@ -269,6 +283,14 @@ class Engine(_reader.Engine, DataAdapter):
     def rpm(self, index: int | None = None) -> float:
         """RPM (rev per minute)"""
         return rmnan(self.shmm.ams2Data.mRpm)
+
+    def temperature_limit(self) -> tuple[int, int]:
+        """Player's oil & water temperature limit (Celsius), 0 if unknown
+
+        Only AMS2 has this, from game files, it is not part of the shared reader interface.
+        """
+        car = self.player_car()
+        return car.oil_limit, car.water_limit
 
     def rpm_max(self, index: int | None = None) -> float:
         """Max RPM (rev per minute)"""
@@ -373,8 +395,8 @@ class Inputs(_reader.Inputs, DataAdapter):
         return rmnan(self.shmm.ams2Data.mSteering)
 
     def steering_range(self, index: int | None = None) -> float:
-        """Steering physical rotation range (degrees), not available"""
-        return 0.0
+        """Steering physical rotation range (degrees), from game files"""
+        return self.player_car().steering_range
 
     def force_feedback(self) -> float:
         """Steering force feedback (fraction)"""
@@ -470,6 +492,14 @@ class Session(_reader.Session, DataAdapter):
         """Track & vehicle combo name, strip off invalid char"""
         class_name = tostr(self.shmm.ams2Data.mCarClassName)
         return strip_invalid_char(f"{self.track_name()} - {class_name}")
+
+    def pit_lane(self) -> tuple[float, int, int] | None:
+        """Pit speed limit (m/s), pit entry & exit position (meters), 0 if unknown, None if unknown track
+
+        Only AMS2 has this, from game files, it is not part of the shared reader interface.
+        """
+        data = self.shmm.ams2Data
+        return pit_lane(tostr(data.mTrackLocation), tostr(data.mTrackVariation), rmnan(data.mTrackLength))
 
     def track_name(self) -> str:
         """Track name, strip off invalid char"""
@@ -881,18 +911,29 @@ class Tyre(_reader.Tyre, DataAdapter):
             )
         return "", "", "", ""
 
-    def optimal_surface_temperature(self) -> tuple[tuple[int, int] | None, ...]:
-        """Player's optimal tyre surface temperature range set (Celsius), None if unknown
-
-        Only AMS2 has this, from game files, it is not part of the shared reader interface.
-        """
+    def _optimal_tyres(self) -> tuple[tuple[int, int, int, int] | None, ...]:
+        """Player's optimal temperature range & pressure set, from game files"""
         data = self.shmm.ams2Data
         class_name = tostr(data.mCarClassName)
         vehicle_name = tostr(data.mCarName)
         return tuple(
-            optimal_temperature(class_name, vehicle_name, compound)
+            optimal_tyre(class_name, vehicle_name, compound)
             for compound in self.compound_name()
         )
+
+    def optimal_surface_temperature(self) -> tuple[tuple[int, int] | None, ...]:
+        """Player's optimal tyre surface temperature range set (Celsius), None if unknown
+
+        Only AMS2 has this, it is not part of the shared reader interface.
+        """
+        return tuple(tyre and tyre[:2] for tyre in self._optimal_tyres())
+
+    def optimal_pressure(self) -> tuple[int, ...]:
+        """Player's optimal hot tyre pressure set (kPa), 0 if unknown
+
+        Only AMS2 has this, it is not part of the shared reader interface.
+        """
+        return tuple(tyre[2 + index // 2] if tyre else 0 for index, tyre in enumerate(self._optimal_tyres()))
 
     def surface_temperature_avg(self, index: int | None = None) -> tuple[float, ...]:
         """Tyre surface temperature set (Celsius) average
@@ -1236,16 +1277,16 @@ class Wheel(_reader.Wheel, DataAdapter):
     __slots__ = ()
 
     def track_front(self, index: int | None = None) -> float:
-        """Wheel track front (millimeters)"""
-        return 0.0
+        """Wheel track front (millimeters), from game files"""
+        return self.player_car().track_front
 
     def track_rear(self, index: int | None = None) -> float:
-        """Wheel track rear (millimeters)"""
-        return 0.0
+        """Wheel track rear (millimeters), from game files"""
+        return self.player_car().track_rear
 
     def wheelbase(self, index: int | None = None) -> float:
-        """Wheelbase (millimeters)"""
-        return 0.0
+        """Wheelbase (millimeters), from game files"""
+        return self.player_car().wheelbase
 
     def camber(self, index: int | None = None) -> tuple[float, ...]:
         """Wheel camber (radians)"""

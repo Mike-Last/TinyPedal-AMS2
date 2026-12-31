@@ -121,6 +121,12 @@ def record_track_info(output: MappingInfo):
             pit_entry = load_track_info(track_name, "pit_entry")
             pit_exit = load_track_info(track_name, "pit_exit")
             pit_speed = load_track_info(track_name, "pit_speed")
+            # fork: AMS2 has known values, not recorded or taken from tracks preset
+            get_pit_lane = getattr(api.read.session, "pit_lane", None)
+            known_speed, known_entry, known_exit = get_pit_lane and get_pit_lane() or (0.0, 0.0, 0.0)
+            pit_speed = known_speed or pit_speed
+            pit_entry = known_entry or pit_entry
+            pit_exit = known_exit or pit_exit
             output.speedTrapPosition = load_track_info(track_name, "speed_trap")
             output.orientation = load_track_info(track_name, "orientation")
             output.sunlightPhases = set_sunlight_phase(
@@ -138,7 +144,7 @@ def record_track_info(output: MappingInfo):
         in_pits = api.read.vehicle.in_pits()
 
         # Calibrate pit speed limit
-        if in_pits and api.read.switch.speed_limiter():
+        if in_pits and not known_speed and api.read.switch.speed_limiter():
             pos_curr = api.read.lap.distance()
             if pos_last != pos_curr:  # position check
                 pos_last = pos_curr
@@ -152,7 +158,7 @@ def record_track_info(output: MappingInfo):
 
         # Calculate pit lane length
         if last_in_pits != in_pits:
-            if last_in_pits != -1 and api.read.vehicle.speed() > 1:  # avoid ESC desync
+            if last_in_pits != -1 and not known_entry and api.read.vehicle.speed() > 1:  # avoid ESC desync
                 if in_pits:  # entering pit
                     pit_entry = max(api.read.lap.distance(), 0.0)
                 else:  # exiting pit

@@ -26,12 +26,19 @@ The fork adds:
   empty rows last, so `additional_players_front/behind` do not apply. It hides itself while none of the
   watched drivers are in the session (`enable_auto_hide_without_watched_driver`). It subclasses the Relative widget
   through small `row_count()` and `relative_list()` hooks in `relative.py`, and its defaults are copied from Relative's, so new upstream Relative options carry over.
-- **AMS2 tyre temperature colors**: the Tyre temperature widget colors each tyre from its own optimal temperature
-  range (`enable_optimal_temperature_range`), unless you selected a heatmap for that compound. AMS2 does not send
-  the range, so `tinypedal/adapter/ams2_tyres.py` has it for each class (or car) and compound, from the game files
-  of V1.7.1.0. After a game update, make it again from an ams2-engineer `cars.json` with
-  `python tests/data/make_ams2_tyres.py <cars.json>`. The tyre carcass and inner layer widgets do not use the
-  range, as it is for the tread. Special oval tyres are not in the table.
+- **AMS2 values from game files** (V1.7.1.0), which the game does not send:
+  - `ams2_tyres.py`: optimal temperature and pressure of each compound, for colors of the Tyre temperature and
+    Tyre pressure widgets. The carcass and inner layer widgets do not use it, as it is for the tread. Special oval
+    tyres are not in the table.
+  - `ams2_cars.py`: optimal brake temperature for colors of the Brake temperature widget, oil and water limits for
+    the Engine temperature widget, steering wheel range, wheelbase and wheel track. The steering range has not
+    been compared with the wheel shown in game.
+  - `ams2_tracks.py`: pit speed limit, pit entry and exit. TinyPedal guesses the speed limit from driving, which was
+    often far too low in AMS2. A few layouts without usable values are still recorded as before.
+
+  Each color option can be turned off, and a heatmap or overheat threshold that you changed is used instead. After a
+  game update, make the tables again from the ams2-engineer databases with
+  `python tests/data/make_ams2_tables.py <cars.json> <tracks.json.zst>`.
 - **Auto hide for window capture** (`tinypedal/widget/_base.py`): auto hide (the overlay visibility
   hotkey, and a widget's own `set_widget_hidden()`) leaves widget windows shown but draws nothing, instead of hiding them. OpenKneeboard and other
   window capture tools keep showing the last frame of a hidden window. With translucent background
