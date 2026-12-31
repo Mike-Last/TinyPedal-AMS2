@@ -5167,6 +5167,11 @@ Enable automatically heatmap style matching for specific tyre compounds defined 
 
 Note, separate compounds info for tyres on the same axle is not available from game API, which currently it is not possible to show left and right compounds separately.
 
+    enable_optimal_temperature_range
+Color each tyre from its own optimal temperature range: green within the range, blue to cyan below, yellow to red above. This option requires `enable_heatmap_auto_matching`, and is only available for AMS2, where ranges come from game files (V1.7.1.0). Range depends on vehicle and compound.
+
+Note, a heatmap that was selected for a compound in [Tyre Compound Editor](#tyre-compound-editor) is used instead of the range, except `tyre_optimal_80`, which every new compound starts with. If the range is not known, heatmap from `compounds.json` preset is used.
+
     heatmap_name
 Set heatmap preset name that is defined in `heatmap.json` preset. Note, this option has no effect while `enable_heatmap_auto_matching` is enabled.
 

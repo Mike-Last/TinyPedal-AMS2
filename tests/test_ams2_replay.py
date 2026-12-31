@@ -18,7 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from ams2_replay import SESSION_FILE, RecordedSession, Replay
 
-from tinypedal.adapter import ams2_reader
+from tinypedal.adapter import ams2_reader, ams2_tyres
 from tinypedal.adapter.ams2_data import GameState, SessionState
 from tinypedal.adapter.ams2_sharedmemory import AMS2Info
 from tinypedal.calculation import rotate_coordinate
@@ -614,6 +614,86 @@ def test_tyre_temperature(garage, driving):
         front_left, front_right, rear_left, rear_right = (average(row[idx] for row in temps) for idx in range(4))
         assert 55 < front_left < front_right < 125
         assert 55 < rear_left < rear_right < 125
+
+
+def test_optimal_tyre_temperature(garage):
+    assert garage.tyre.optimal_surface_temperature() == ((70, 110),) * 4  # GT3_Gen2 - Soft Slick
+
+
+@pytest.mark.parametrize("class_name, vehicle_name, compound_name, expected", [
+    ("GT3_Gen2", "Mercedes-AMG GT3 Evo", "Wet", (25, 65)),
+    ("F-Classic_Gen2_LD", "", "Slick D (Soft)", (60, 95)),
+    ("GT4", "", "Slick", (70, 110)),  # single dry tyre, without its kind
+    ("GT4", "", "Wet", (15, 55)),
+    ("F-Junior", "", "Track", (60, 100)),
+    ("F-V10_Gen2", "Formula V10 Gen2 (M)", "Intermediate", (60, 100)),
+    ("F-V10_Gen2", "Formula V10 Gen2 (M)", "Extreme Wet", (25, 65)),
+    ("Supercars", "Maserati GT2 Stradale", "Medium Slick", (65, 95)),  # not as the rest of its class
+    ("Supercars", "Chevrolet Corvette C8 Z06", "Medium Slick", None),  # no tyres in game files
+    ("GT4", "", "Soft Slick", None),  # class has no such tyre
+    ("GT4", "", "", None),
+    ("Unknown", "", "Soft Slick", None),
+])
+def test_optimal_tyre_temperature_names(class_name, vehicle_name, compound_name, expected):
+    assert ams2_tyres.optimal_temperature(class_name, vehicle_name, compound_name) == expected
+
+
+def test_optimal_tyre_temperature_table():
+    for ranges in (*ams2_tyres.CLASS_RANGES.values(), *ams2_tyres.CAR_RANGES.values()):
+        assert all(0 < lowest < highest < 150 for lowest, highest in ranges.values())
+        assert set(ranges) <= {kind for _, kind in ams2_tyres.COMPOUND_WORDS} | {"default"}
+    assert all(class_name in ams2_tyres.CLASS_RANGES for class_name, _ in ams2_tyres.CAR_RANGES)
+
+
+def test_tyre_temperature_colors(session, tmp_path, monkeypatch):
+    """Tyre temperature widget colors tyres from their optimal range, unless user selected a heatmap"""
+    from PySide2.QtWidgets import QApplication
+
+    import tinypedal
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    monkeypatch.setattr(tinypedal, "container", SimpleNamespace(overlay=None), raising=False)
+    replay = Replay(monkeypatch, session, tmp_path)
+    name = "tyre_temperature"
+
+    def colors(temperature):
+        """Colors of all 12 temperatures"""
+        monkeypatch.setattr(ams2_reader.Tyre, "surface_temperature_ico", lambda self: (temperature,) * 12)
+        test_widget.timerEvent(None)
+        return {bar.fg for bar in test_widget.bars_stemp}
+
+    try:
+        from tinypedal import widget
+        for _ in replay.run(25):
+            pass
+        test_widget = getattr(widget, name).Realtime(replay.cfg, name)
+        expected = {
+            20: "#44F", 50: "#48F", 60: "#4FF", 69.4: "#4FF", 70: "#4F4", 90: "#4F4", 110: "#4F4",
+            111: "#FF4", 120: "#F84", 130: "#F44",
+        }
+        assert {temp: colors(temp) for temp in expected} == {temp: {color} for temp, color in expected.items()}
+
+        # Another car with same class and compound name, after leaving the track
+        monkeypatch.setitem(ams2_tyres.CAR_RANGES, ("GT3_Gen2", "Mercedes-AMG GT3 Evo"), {"soft": (30, 40)})
+        test_widget.post_update()
+        assert colors(35) == {"#4F4"} and colors(70) == {"#F44"}
+
+        # Heatmap selected by user
+        compound = replay.cfg.user.compounds["GT3_Gen2 - Soft Slick"]
+        assert compound["heatmap"] == "tyre_optimal_80"  # new compound, as saved by all earlier versions
+        compound["heatmap"] = "tyre_optimal_100"
+        test_widget.post_update()
+        assert colors(35) == {"#44F"} and colors(100) == {"#4F4"}
+        compound["heatmap"] = "tyre_optimal_80"
+        test_widget.close()
+
+        # Turned off
+        replay.cfg.user.setting[name]["enable_optimal_temperature_range"] = False
+        test_widget = getattr(widget, name).Realtime(replay.cfg, name)
+        assert colors(35) == {"#44F"} and colors(80) == {"#4F4"}
+        test_widget.close()
+    finally:
+        replay.close()
 
 
 def test_tyre_temperature_not_available(session):

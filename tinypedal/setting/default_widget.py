@@ -3918,6 +3918,7 @@ WIDGET_DEFAULT = {
         "font_color_surface": "#000000",
         "background_color_surface": "#222222",
         "enable_heatmap_auto_matching": True,
+        "enable_optimal_temperature_range": True,
         "heatmap_name": HEATMAP.TYRE_DEFAULT,
         "show_tyre_compound": True,
         "show_compound_color_by_type": True,

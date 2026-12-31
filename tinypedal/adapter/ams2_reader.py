@@ -43,6 +43,7 @@ from .ams2_data import (
     YellowFlagState,
 )
 from .ams2_sharedmemory import MAX_PARTICIPANTS, AMS2Info
+from .ams2_tyres import optimal_temperature
 
 tostr = bytes_decoder()
 
@@ -879,6 +880,19 @@ class Tyre(_reader.Tyre, DataAdapter):
                 for compound in self.compound_name()
             )
         return "", "", "", ""
+
+    def optimal_surface_temperature(self) -> tuple[tuple[int, int] | None, ...]:
+        """Player's optimal tyre surface temperature range set (Celsius), None if unknown
+
+        Only AMS2 has this, from game files, it is not part of the shared reader interface.
+        """
+        data = self.shmm.ams2Data
+        class_name = tostr(data.mCarClassName)
+        vehicle_name = tostr(data.mCarName)
+        return tuple(
+            optimal_temperature(class_name, vehicle_name, compound)
+            for compound in self.compound_name()
+        )
 
     def surface_temperature_avg(self, index: int | None = None) -> tuple[float, ...]:
         """Tyre surface temperature set (Celsius) average

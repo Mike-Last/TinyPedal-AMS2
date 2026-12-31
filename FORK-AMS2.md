@@ -26,6 +26,12 @@ The fork adds:
   empty rows last, so `additional_players_front/behind` do not apply. It hides itself while none of the
   watched drivers are in the session (`enable_auto_hide_without_watched_driver`). It subclasses the Relative widget
   through small `row_count()` and `relative_list()` hooks in `relative.py`, and its defaults are copied from Relative's, so new upstream Relative options carry over.
+- **AMS2 tyre temperature colors**: the Tyre temperature widget colors each tyre from its own optimal temperature
+  range (`enable_optimal_temperature_range`), unless you selected a heatmap for that compound. AMS2 does not send
+  the range, so `tinypedal/adapter/ams2_tyres.py` has it for each class (or car) and compound, from the game files
+  of V1.7.1.0. After a game update, make it again from an ams2-engineer `cars.json` with
+  `python tests/data/make_ams2_tyres.py <cars.json>`. The tyre carcass and inner layer widgets do not use the
+  range, as it is for the tread. Special oval tyres are not in the table.
 - **Auto hide for window capture** (`tinypedal/widget/_base.py`): auto hide (the overlay visibility
   hotkey, and a widget's own `set_widget_hidden()`) leaves widget windows shown but draws nothing, instead of hiding them. OpenKneeboard and other
   window capture tools keep showing the last frame of a hidden window. With translucent background

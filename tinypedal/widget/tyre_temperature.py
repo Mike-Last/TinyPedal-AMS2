@@ -29,6 +29,7 @@ from ..userfile.heatmap import (
     select_compound_symbol,
     select_tyre_heatmap_name,
 )
+from ..userfile.heatmap_range import is_default_tyre_heatmap, range_heatmap_color
 from ..validator import invalid_save_name
 from ._base import Overlay
 
@@ -126,6 +127,7 @@ class Realtime(Overlay):
 
     def post_update(self):
         self.last_in_pits = -1
+        self.last_compounds = ("", "", "", "")  # fork: next car may have same compound name, but other range
 
     def timerEvent(self, event):
         """Update when vehicle on track"""
@@ -181,6 +183,18 @@ class Realtime(Overlay):
 
     def update_heatmap(self, compound, index):
         """Heatmap style"""
+        # fork: optimal temperature range of the tyre, unless user has selected a heatmap for it
+        if self.wcfg["enable_optimal_temperature_range"] and is_default_tyre_heatmap(compound):
+            get_ranges = getattr(api.read.tyre, "optimal_surface_temperature", None)  # AMS2 only
+            temp_range = get_ranges()[index] if get_ranges else None
+            if temp_range:
+                self.heatmap_styles[index] = range_heatmap_color(
+                    *temp_range,
+                    swap_style=self.wcfg["swap_style"],
+                    fg_color=self.wcfg["font_color_surface"],
+                    bg_color=self.wcfg["background_color_surface"],
+                )
+                return
         self.heatmap_styles[index] = load_heatmap_color(
             heatmap_name=select_tyre_heatmap_name(compound),
             default_name=HEATMAP.TYRE_DEFAULT,
