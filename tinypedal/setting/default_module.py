@@ -62,6 +62,7 @@ MODULE_DEFAULT = {
         "update_interval": 10,
         "idle_update_interval": 400,
         "minimum_node_distance": 5,
+        "enable_track_map_from_game_files": True,
     },
     "module_notes": {
         "enable": True,

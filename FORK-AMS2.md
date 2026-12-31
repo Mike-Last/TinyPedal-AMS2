@@ -35,6 +35,8 @@ The fork adds:
     been compared with the wheel shown in game.
   - `ams2_tracks.py`: pit speed limit, pit entry and exit. TinyPedal guesses the speed limit from driving, which was
     often far too low in AMS2. A few layouts without usable values are still recorded as before.
+  - `ams2_track_maps.py`: track map of every layout (middle of the road), so that there is a map from the first lap
+    (`enable_track_map_from_game_files`). Recorded maps are not changed, and are used if they have corner numbers.
 
   Each color option can be turned off, and a heatmap or overheat threshold that you changed is used instead. After a
   game update, make the tables again from the ams2-engineer databases with

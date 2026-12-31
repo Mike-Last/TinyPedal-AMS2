@@ -47,6 +47,7 @@ class Realtime(DataModule):
             output=minfo.mapping,
             filepath=self.cfg.path.track_map,
             min_node_distance=self.mcfg["minimum_node_distance"],
+            use_game_map=self.mcfg["enable_track_map_from_game_files"],
         )
         gen_record_track_info = record_track_info(
             output=minfo.mapping,
@@ -178,7 +179,7 @@ def record_track_info(output: MappingInfo):
 
 
 @generator_init
-def record_track_map(output: MappingInfo, filepath: str, min_node_distance: float):
+def record_track_map(output: MappingInfo, filepath: str, min_node_distance: float, use_game_map: bool = False):
     """Record map data"""
     last_reset = None  # reset check
 
@@ -211,12 +212,35 @@ def record_track_map(output: MappingInfo, filepath: str, min_node_distance: floa
             if map_exist:
                 continue
 
+            # fork: AMS2 has maps from game files, save it if there is no map file yet
+            get_game_map = getattr(api.read.session, "track_map", None)
+            game_map = get_game_map() if use_game_map and get_game_map else None
+            if game_map and not modified:
+                save_track_map_file(
+                    filepath=filepath,
+                    filename=filename,
+                    view_box=calc.svg_view_box(game_map.coords, 20),
+                    raw_coords=game_map.coords,
+                    raw_dists=game_map.dists,
+                    raw_corners=(),
+                    sector_index=game_map.sectors,
+                    decimals=1,
+                )
+                last_modified = file_last_modified(
+                    filepath=filepath,
+                    filename=filename,
+                    extension=FILE.EXT_SVG,
+                )
+
             # Load map file
             temp_data = load_track_map_file(
                 filepath=filepath,
                 filename=filename,
                 map_data=temp_data,
             )
+            # fork: replace driven line of a recorded map, unless user has added corner numbers to it
+            if game_map and not temp_data.corners:
+                temp_data.coords, temp_data.dists, temp_data.sectors = game_map
             if temp_data.is_valid():
                 output.coordinates = temp_data.coords
                 output.elevations = temp_data.dists

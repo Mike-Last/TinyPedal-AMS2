@@ -23,6 +23,8 @@ AMS2 API data reader
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ..calculation import atan2, lap_progress_distance, min_nonzero
 from ..constant import DATA
 from ..formatter import strip_invalid_char
@@ -46,6 +48,9 @@ from .ams2_data import (
 from .ams2_sharedmemory import MAX_PARTICIPANTS, AMS2Info
 from .ams2_tracks import pit_lane
 from .ams2_tyres import optimal_tyre
+
+if TYPE_CHECKING:
+    from .ams2_track_maps import TrackMap
 
 tostr = bytes_decoder()
 
@@ -500,6 +505,16 @@ class Session(_reader.Session, DataAdapter):
         """
         data = self.shmm.ams2Data
         return pit_lane(tostr(data.mTrackLocation), tostr(data.mTrackVariation), rmnan(data.mTrackLength))
+
+    def track_map(self) -> TrackMap | None:
+        """Track map, None if unknown track
+
+        Only AMS2 has this, from game files, it is not part of the shared reader interface.
+        """
+        from .ams2_track_maps import track_map
+
+        data = self.shmm.ams2Data
+        return track_map(tostr(data.mTrackLocation), tostr(data.mTrackVariation), rmnan(data.mTrackLength))
 
     def track_name(self) -> str:
         """Track name, strip off invalid char"""

@@ -18,7 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from ams2_replay import SESSION_FILE, RecordedSession, Replay
 
-from tinypedal.adapter import ams2_cars, ams2_reader, ams2_tracks, ams2_tyres
+from tinypedal.adapter import ams2_cars, ams2_reader, ams2_track_maps, ams2_tracks, ams2_tyres
 from tinypedal.adapter.ams2_data import GameState, SessionState
 from tinypedal.adapter.ams2_sharedmemory import AMS2Info
 from tinypedal.calculation import rotate_coordinate
@@ -330,16 +330,91 @@ def test_saved_files(history):
     assert f"{name}.fuel" in history.files and f"{name}.sector" in history.files
 
 
+def path_length(points):
+    """Length of closed path"""
+    return sum(dist(start, end) for start, end in zip(points, points[1:] + points[:1]))
+
+
 def test_track_map(history):
-    """Recorded map is closed, and as long as the track"""
-    points = history.track_map
-    assert len(points) > 200
+    """Map from game files is saved while there is no recorded map"""
+    assert tuple(history.track_map) == ams2_track_maps.track_map("Istanbul", "Istanbul_GP", 5339).coords
     assert "Istanbul Istanbul_GP.svg" in history.files
-    length = sum(
-        ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
-        for (ax, ay, *_), (bx, by, *_) in zip(points, points[1:] + points[:1])
-    )
-    assert length == pytest.approx(5338.6, rel=0.02)
+
+
+def mapping_replay(session, folder, monkeypatch, enabled, map_file=None):
+    """Replay with mapping module only"""
+    for name in "settings_path", "track_map_path":
+        (folder / name).mkdir()
+    preset = {"module_mapping": {"enable_track_map_from_game_files": enabled}}
+    (folder / "settings_path" / "default.json").write_text(json.dumps(preset), encoding="utf-8")
+    if map_file:
+        (folder / "track_map_path" / "Istanbul Istanbul_GP.svg").write_text(map_file, encoding="utf-8")
+    return Replay(monkeypatch, session, folder, ("module_mapping",))
+
+
+@pytest.fixture(scope="module")
+def recorded_map(session, tmp_path_factory):
+    """Map file that TinyPedal records itself, during first valid lap"""
+    folder = tmp_path_factory.mktemp("map")
+    path = folder / "track_map_path" / "Istanbul Istanbul_GP.svg"
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        replay = mapping_replay(session, folder, monkeypatch, enabled=False)
+        try:
+            for _ in replay.run(60):
+                pass
+            assert not path.exists()
+            for _ in replay.run(OUTLAP_END + QUALI_LAPS[0] + 5):
+                pass
+            coords = replay.minfo.mapping.coordinates
+        finally:
+            replay.close()
+    return path.read_text(encoding="utf-8"), coords
+
+
+def test_recorded_track_map(recorded_map):
+    """Recorded map is closed, as long as the track, and on the road of the map from game files"""
+    _, coords = recorded_map
+    assert len(coords) > 200
+    assert path_length(coords) == pytest.approx(5338.6, rel=0.02)
+    road = ams2_track_maps.track_map("Istanbul", "Istanbul_GP", 5339).coords
+    assert max(min(dist(point, node) for node in road) for point in coords[::5]) < 15
+
+
+@pytest.mark.parametrize("corners", [False, True])
+def test_track_map_of_user(session, tmp_path, monkeypatch, recorded_map, corners):
+    """Recorded map file is never changed, and only used if user has added corner numbers"""
+    map_file, coords = recorded_map
+    if corners:
+        map_file = map_file.replace("</svg>", '\t<polyline id="corner" points="450,1 900,0"/>\n</svg>')
+    replay = mapping_replay(session, tmp_path, monkeypatch, True, map_file)
+    try:
+        for _ in replay.run(30):
+            pass
+        used = replay.minfo.mapping.coordinates
+        assert replay.minfo.mapping.corners == (((450, 1), (900, 0)) if corners else ())
+    finally:
+        replay.close()
+    road = ams2_track_maps.track_map("Istanbul", "Istanbul_GP", 5339).coords
+    assert used == (coords if corners else road)
+    path = tmp_path / "track_map_path" / "Istanbul Istanbul_GP.svg"
+    assert path.read_text(encoding="utf-8") == map_file
+
+
+def test_all_track_maps(monkeypatch):
+    """Every map is closed, as long as the track, and in order"""
+    data = ams2_track_maps.zlib.decompress(ams2_track_maps.b85decode("".join(ams2_track_maps.DATA.split())))
+    monkeypatch.setattr(ams2_track_maps, "b85decode", lambda text: b"")
+    monkeypatch.setattr(ams2_track_maps, "zlib", SimpleNamespace(decompress=lambda text: data))
+    assert ams2_track_maps.LAYOUTS.keys() == ams2_tracks.TRACKS.keys()
+    for name, layouts in ams2_track_maps.LAYOUTS.items():
+        for length, nodes, *_ in layouts:
+            track = ams2_track_maps.track_map(*name.split(" ", 1), length)
+            assert len(track.coords) == len(track.dists) == nodes
+            assert path_length(track.coords) == pytest.approx(length, rel=0.02)
+            distances = [distance for distance, _ in track.dists]
+            assert distances == sorted(distances) and 0 <= distances[0] and distances[-1] <= length + 1
+            assert 0 < track.sectors[0] < track.sectors[1] < nodes - 2
+    assert ams2_track_maps.track_map("Unknown", "GP", 5000) is None
 
 
 def test_all_widgets(session, tmp_path, monkeypatch):

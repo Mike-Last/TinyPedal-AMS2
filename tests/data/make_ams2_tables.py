@@ -3,6 +3,7 @@ Make the tables with values from AMS2 game files, which the game does not send:
     tinypedal/adapter/ams2_tyres.py - optimal temperature and pressure of each tyre compound
     tinypedal/adapter/ams2_cars.py - steering, dimensions, brake and engine temperatures of each car
     tinypedal/adapter/ams2_tracks.py - pit lane of each track
+    tinypedal/adapter/ams2_track_maps.py - track map of each track
 
 Run by hand, only needed after a game update. Needs Python 3.14 (zstd), from repo root:
     python tests/data/make_ams2_tables.py <cars.json> <tracks.json.zst>
@@ -13,6 +14,10 @@ Only the lines between the two "Generated" marks of each file are replaced.
 
 import json
 import sys
+import zlib
+from array import array
+from base64 import b85encode
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from compression import zstd  # Python 3.14
 from pathlib import Path
@@ -160,9 +165,40 @@ def make_tracks(database: dict) -> None:
           f"{ {name: layouts for name, layouts in tracks.items() if len(layouts) > 1} }")
 
 
+def make_track_maps(database: dict) -> None:
+    tracks = defaultdict(list)
+    for track in database["tracks"]:
+        # Same coordinates as TinyPedal records: x, y = longitudinal, lateral position
+        nodes = sorted(
+            (node["lap_dist_m"], node["pos_m"][0], -node["pos_m"][2], node["pos_m"][1])
+            for node in track["aiw"]["main_path"]
+        )
+        position = {trigger["kind"]: trigger["lap_dist_m"] for trigger in track["triggers"]}
+        sectors = (bisect_left(nodes, (position[name],)) - 1 for name in ("sector1", "sector2"))
+        layout = round(track["summary"]["measured_length_m"]), len(nodes), *sectors
+        if not 0 < layout[2] < layout[3] < layout[1] - 2:
+            raise ValueError(f"wrong sectors: {track['id']} {layout}")
+        tracks[f"{track['track_location']} {track['track_variation']}"].append((layout, nodes))
+    data = array("h")
+    lines = []
+    for name, layouts in sorted(tracks.items()):
+        layouts.sort()
+        lines.append(f"    {text(name)}: ({', '.join(text(layout) for layout, _ in layouts)},),\n")
+        for _, nodes in layouts:
+            for axis in zip(*nodes):
+                values = [round(value * 10) for value in axis]
+                data.extend(value - last for last, value in zip([0, *values], values))
+    encoded = b85encode(zlib.compress(data.tobytes(), 9)).decode()
+    rows = (f"{encoded[start:start + 118]}\n" for start in range(0, len(encoded), 118))
+    write_table("ams2_track_maps.py", "".join(("LAYOUTS = {\n", *lines, '}\nDATA = r"""\n', *rows, '"""\n')))
+    print(f"{len(lines)} track maps, {len(encoded) // 1024} KB")
+
+
 if __name__ == "__main__":
     car_database = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     make_tyres(car_database)
     make_cars(car_database)
     with zstd.open(sys.argv[2]) as track_file:
-        make_tracks(json.loads(track_file.read()))
+        track_database = json.loads(track_file.read())
+    make_tracks(track_database)
+    make_track_maps(track_database)

@@ -1872,6 +1872,11 @@ Enable mapping module.
     minimum_node_distance
 Set minimum recording distance (in meters) between each map node sample. Default value is `5` meters. Lower value may result more samples recorded and bigger file size; higher value may result less samples recorded and inaccuracy. Recommended value range in `5` to `10` meters.
 
+    enable_track_map_from_game_files
+Use track map from game files, which shows the middle of the road instead of the line that was driven while recording. The map is available from the first lap. This option is only available for AMS2 (V1.7.1.0), other tracks are recorded as usual.
+
+Note, if there is no track map file yet, the map is saved as a new file. Existing track map files are not changed. If corner numbers were added to a track map file with [Track Corner Editor](#track-corner-editor), that file is used instead.
+
 [**`Back to Top`**](#)
 
 
